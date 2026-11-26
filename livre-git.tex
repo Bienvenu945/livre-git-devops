@@ -1,0 +1,48 @@
+\documentclass[12pt,a4paper,twoside,openright]{report}
+% Options possibles de exo7book : [screen] (défaut, couleurs et liens) et [print] (niveaux de gris)
+\usepackage[screen]{exo7book}
+
+\begin{document}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% Page de garde + sommaire
+\renewcommand{\contentsname}{Sommaire}
+%\montitre{Git,\\ GitHub \& \\ GitHub Actions\\[3mm] \Large De zéro à expert}
+
+\import{autres/}{preface.tex}
+
+\debutchapitres
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% Les chapitres (un dossier par chapitre, comme dans le modèle Exo7).
+% Un chapitre n'est décommenté qu'une fois validé.
+
+%-------------- Module 1 : Fondations de Git -----------------
+\import{controle-version/}{ch_controle_version.tex}      % Chapitre 01
+\import{cycle-vie-fichiers/}{ch_cycle_vie.tex}          % Chapitre 02
+\import{annulation/}{ch_annulation.tex}                 % Chapitre 03
+
+%-------------- Module 2 : Gestion des branches -----------------
+% \import{branches/}{ch_branches.tex}                     % Chapitre 04
+% \import{rebase/}{ch_rebase.tex}                         % Chapitre 05
+
+%-------------- Module 3 : Collaboration avec GitHub -----------------
+% \import{depots-distants/}{ch_depots_distants.tex}       % Chapitre 06
+% \import{collaboration/}{ch_collaboration.tex}           % Chapitre 07
+
+%-------------- Module 4 : Automatisation avec GitHub Actions -----------------
+% \import{workflows/}{ch_workflows.tex}                   % Chapitre 08
+% \import{integration-continue/}{ch_integration_continue.tex} % Chapitre 09
+% \import{deploiement/}{ch_deploiement.tex}               % Chapitre 10
+
+%-------------- Module 5 : Niveau expert et dépannage -----------------
+% \import{strategies-branches/}{ch_strategies.tex}        % Chapitre 11
+% \import{reparation/}{ch_reparation.tex}                 % Chapitre 12
+% \import{actions-avancees/}{ch_actions_avancees.tex}     % Chapitre 13
+
+\vfill
+
+\centerline{Version 0.2 -- Novembre 2026}
+
+\end{document}
+}

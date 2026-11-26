@@ -1,0 +1,33 @@
+% ===================================================================
+% AUTHOR : Bienvenu KALENGA KAMOY
+% ===================================================================
+% exo7book.sty — style principal du livre « Git, GitHub & GitHub Actions »
+% Adapté du modèle Exo7 (exo7book.sty) : même mécanique de chargement,
+% mêmes noms de fichiers, mêmes options [screen] / [print].
+% ===================================================================
+
+% --------------------------------------------------------------------
+% pour l'inclusion des chapitres et la possibilité de les compiler à part
+\usepackage[subpreambles=false]{standalone}
+% --------------------------------------------------------------------
+% \mainfolder est utilisé pour indiquer où sont les fichiers .sty :
+%   - chapitre compilé seul  : les .sty sont dans le dossier parent  (../)
+%   - livre compilé en entier : les .sty sont dans le dossier courant (vide)
+\ifdefined\mainfolder\relax\else
+  \ifstandalone
+    \newcommand*{\mainfolder}{../}
+  \else
+    \newcommand*{\mainfolder}{}
+  \fi
+\fi
+% --------------------------------------------------------------------
+\ProvidesPackage{\mainfolder exo7book}
+% --------------------------------------------------------------------
+\newif\ifincolor\incolortrue % par défaut en couleur
+\DeclareOption{screen}{\incolortrue}  % présentation en couleurs avec des liens
+\DeclareOption{print}{\incolorfalse}  % impression noir et blanc (niveaux de gris)
+\ProcessOptions\relax
+% ===================================================================
+% Chargement du style (une seule mise en page pour screen et print ;
+% l'option print ne fait que passer les couleurs en niveaux de gris)
+\usepackage{\mainfolder exo7book-screen}

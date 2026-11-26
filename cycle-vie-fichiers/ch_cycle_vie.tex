@@ -1,0 +1,1256 @@
+\documentclass[class=report,12pt,crop=false]{standalone}
+\usepackage[screen]{../exo7book}
+
+\begin{document}
+
+%====================================================================
+\chapitre{Cycle de vie des fichiers et premiers commits}
+%====================================================================
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Introduction}
+
+%--------------------------------------------------------
+\subsection{Le problème}
+
+Au chapitre~1, nous avons compris \emph{pourquoi} \Git\ existe et nous avons préparé notre poste de travail.
+Il est temps de construire un véritable historique. Or un historique n'a de valeur que s'il raconte une histoire
+cohérente : chaque point de sauvegarde doit être \emph{voulu}, \emph{ciblé} et \emph{expliqué}.
+
+\Git\ ne devine rien. Il demande à l'utilisateur de décider \emph{quoi} enregistrer (c'est l'indexation),
+puis d'enregistrer avec un message (c'est le commit). Ce chapitre explique ce cycle en détail, du fichier qui vient
+d'être créé jusqu'au commit qui l'inscrit dans l'historique.
+
+%--------------------------------------------------------
+\subsection{Le contexte professionnel}
+
+Dans une équipe, le commit est l'\emph{unité de travail} : la revue de code porte sur des commits (chapitre~7),
+l'historique sert à retrouver l'origine d'un bogue, et les messages tiennent lieu de documentation
+sur l'évolution du projet. Des commits désordonnés rendent tout cela pénible ; des commits soignés
+sont l'un des signes les plus visibles du professionnalisme d'un développeur.
+
+%--------------------------------------------------------
+\subsection{Prérequis et fil conducteur}
+
+\textbf{Prérequis.} Le chapitre~1 : \Git\ installé et configuré (identité, éditeur, branche initiale),
+et la notion de trois états et de trois zones. Le dossier \texttt{\home/dev/taskflow}, créé au TP~1 du chapitre~1,
+doit exister et être vide.
+
+\textbf{Fil conducteur.} Alice crée le dépôt de \texttt{TaskFlow} et y construit ses cinq premiers commits :
+
+\begin{lstlisting}[style=terminal]
+3defa7e Termine la première tâche dans l'exemple d'exécution
+a00d09e Ajoute la fonction terminer_tache
+9586678 Ignore les fichiers générés par Python
+b726b4a Ajoute la création et l'affichage des tâches
+f3a6fd4 Initialise le projet TaskFlow avec un README
+\end{lstlisting}
+
+Ces empreintes (\texttt{3defa7e}, \dots) dépendent du contenu, de l'identité et de l'heure : \textbf{les vôtres seront différentes}.
+Seuls leur forme et leur logique comptent.
+L'historique ci-dessus sera le point de départ du chapitre~3.
+
+\textbf{Place dans le livre.} Le chapitre~3 apprendra à annuler et à récupérer des modifications ;
+le chapitre~4 introduira les branches, qui prolongent la notion de « pointeur vers un commit » vue à la section~9.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Objectifs pédagogiques}
+
+\begin{objectifs}
+À la fin de ce chapitre, vous saurez :
+\begin{enumerate}
+  \item \textbf{créer} un dépôt avec \codeinline{git init} et décrire ce que contient le dossier \texttt{.git} ;
+  \item \textbf{distinguer} les quatre situations d'un fichier (non suivi, inchangé, modifié, indexé) et les lire dans \codeinline{git status} ;
+  \item \textbf{composer} un commit précis avec \codeinline{git add}, \codeinline{git diff} et \codeinline{git commit} ;
+  \item \textbf{décrire} l'anatomie d'un commit et \textbf{consulter} l'historique avec \codeinline{git log} ;
+  \item \textbf{rédiger} un message de commit clair et \textbf{reconnaître} la convention Conventional Commits.
+\end{enumerate}
+\end{objectifs}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Cours théorique}
+
+%--------------------------------------------------------
+\subsection{Créer un dépôt : git init}
+
+\begin{definition}[Dépôt Git]
+Un \defi{dépôt Git} est un dossier de travail dans lequel \Git\ suit l'évolution des fichiers.
+Concrètement, c'est le \defi{répertoire de travail} (vos fichiers) associé à un sous-dossier caché nommé \texttt{.git},
+qui contient toute la base de données de l'historique.
+\end{definition}
+
+On obtient un dépôt de deux façons : en transformant un dossier existant, avec \codeinline{git init}
+(ce chapitre), ou en copiant un dépôt qui existe ailleurs, avec \codeinline{git clone} (chapitre~6).
+
+\textbf{Syntaxe.}
+\begin{itemize}
+  \item \codeinline{git init} : initialise un dépôt dans le dossier courant ;
+  \item \codeinline{git init nom} : crée le dossier \texttt{nom} s'il n'existe pas, puis y initialise un dépôt ;
+  \item \codeinline{git init -b main} : fixe le nom de la branche initiale pour ce dépôt (option disponible depuis \Git\ 2.28 ;
+  elle remplace le réglage global \texttt{init.defaultBranch} du chapitre~1).
+\end{itemize}
+
+\textbf{Ce que fait la commande.} Elle crée le dossier \texttt{.git} et ses fichiers de base. Voici son contenu à la création :
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{3.2cm}p{11.2cm}@{}}
+\toprule
+\textbf{Élément} & \textbf{Rôle}\\
+\midrule
+\texttt{HEAD} & Fichier texte qui indique la branche courante. Après \codeinline{git init}, il contient \texttt{ref: refs/heads/main}.\\
+\texttt{config} & Réglages propres à ce dépôt : c'est le niveau « dépôt » du chapitre~1.\\
+\texttt{objects} & La base de données : tous les contenus et les commits y sont stockés sous forme d'objets, identifiés par leur empreinte.\\
+\texttt{refs} & Les pointeurs nommés vers des commits : branches (\texttt{refs/heads}) et étiquettes.\\
+\texttt{hooks}, \texttt{info}, \texttt{description} & Scripts d'exemple, réglages locaux annexes et description pour des outils web : sans importance pour ce chapitre.\\
+\texttt{branches} & Dossier hérité d'anciennes versions, vide et inutilisé.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Le fichier \texttt{index} n'apparaît qu'au premier \codeinline{git add} : c'est la zone de préparation du chapitre~1.
+
+\textbf{Ce qu'elle ne fait pas.} Elle ne crée aucun commit, ne suit aucun fichier, ne contacte aucun serveur
+et ne modifie pas les fichiers déjà présents dans le dossier. Elle est aussi sans danger si on la relance :
+\Git\ répond « \emph{Reinitialized existing Git repository} » sans rien écraser.
+
+\begin{attention}
+\textbf{Où lancer \codeinline{git init} ?} Dans le dossier du projet, et nulle part ailleurs.
+Lancée dans votre dossier personnel, elle ferait de tout votre dossier un dépôt. Lancée dans un dossier déjà situé
+dans un dépôt, elle crée un dépôt imbriqué qui prête à confusion. Avant de l'exécuter, vérifiez le dossier courant avec \codeinline{pwd}.
+\end{attention}
+
+%--------------------------------------------------------
+\subsection{Les quatre situations d'un fichier}
+
+Au chapitre~1, nous avons vu trois états : modifié, indexé, validé. Ils décrivent les fichiers que \Git\ \emph{connaît déjà}.
+Il faut y ajouter le cas des fichiers qu'il ne connaît pas encore.
+
+\begin{definition}[Fichier suivi et fichier non suivi]
+Un fichier est \defi{suivi} (\emph{tracked}) s'il figure dans le dernier commit ou dans la zone de préparation.
+Tout autre fichier du répertoire de travail est \defi{non suivi} (\emph{untracked}) : \Git\ le voit, mais ne l'inclut dans aucun commit.
+\end{definition}
+
+Parmi les fichiers suivis, un fichier est \defi{inchangé} s'il est identique à sa version du dernier commit,
+\defi{modifié} s'il a changé depuis, et \defi{indexé} si sa version actuelle a été placée dans la zone de préparation.
+La figure~\ref{fig:cycle-etats} montre comment on passe d'une situation à l'autre.
+
+\figurelegende{fig_cycle01}{Le cycle de vie d'un fichier dans un dépôt Git : quatre situations et les commandes qui les relient.}{fig:cycle-etats}
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{2.5cm}p{3.1cm}p{3.7cm}p{5.1cm}@{}}
+\toprule
+\textbf{Situation} & \textbf{Suivi ?} & \textbf{Rubrique de \codeinline{git status}} & \textbf{Comment on y arrive}\\
+\midrule
+Non suivi & non & \emph{Untracked files} & On crée le fichier.\\
+Inchangé & oui & (rien à signaler) & On valide avec \codeinline{git commit}.\\
+Modifié & oui & \emph{Changes not staged for commit} & On édite un fichier suivi.\\
+Indexé & oui & \emph{Changes to be committed} & On exécute \codeinline{git add}.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Un même fichier peut être à la fois indexé et modifié : on l'a indexé, puis on l'a encore changé.
+Nous le verrons en démonstration. Enfin, un fichier peut être \emph{ignoré} : non suivi et volontairement écarté
+(section~\ref{sec:gitignore}).
+
+%--------------------------------------------------------
+\subsection{Lire l'état du dépôt : git status}
+
+La commande \codeinline{git status} est la boussole de \Git\ : elle indique la branche courante, ce qui est prêt à être validé,
+ce qui est modifié et ce qui n'est pas suivi. Elle ne modifie rien. On l'exécute avant et après presque chaque geste.
+
+\begin{lstlisting}[style=terminal]
+$ git status
+On branch main
+
+No commits yet
+
+Untracked files:
+  (use "git add <file>..." to include in what will be committed)
+	README.md
+
+nothing added to commit but untracked files present (use "git add" to track)
+\end{lstlisting}
+
+Lecture, ligne par ligne :
+\begin{itemize}
+  \item \texttt{On branch main} : la branche courante (le chapitre~4 les étudiera) ;
+  \item \texttt{No commits yet} : l'historique est vide ;
+  \item \texttt{Untracked files} : la liste des fichiers non suivis ; les lignes entre parenthèses suggèrent la commande suivante ;
+  \item la dernière ligne résume la situation.
+\end{itemize}
+
+Selon la langue de votre système, \Git\ peut afficher ces messages en français (par exemple « Sur la branche main »).
+Pour chercher une erreur sur Internet, il est souvent utile de la voir en anglais : la commande \codeinline{LC_ALL=C git status} force l'anglais pour une seule exécution.
+
+\textbf{Le format court.} L'option \codeinline{-s} (ou \codeinline{--short}) condense la sortie en une ligne par fichier.
+Chaque ligne commence par \emph{deux colonnes} : la première compare la zone de préparation au dernier commit,
+la seconde compare le répertoire de travail à la zone de préparation.
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{2.2cm}p{7.4cm}p{4.8cm}@{}}
+\toprule
+\textbf{Code} & \textbf{Signification} & \textbf{Exemple}\\
+\midrule
+\verb|??| & Fichier non suivi & \verb|?? taskflow.py|\\
+\verb*|A | & Nouveau fichier indexé & \verb*|A  README.md|\\
+\verb*| M| & Modifié, pas encore indexé & \verb*| M taskflow.py|\\
+\verb*|M | & Modifié et indexé & \verb*|M  notes.txt|\\
+\verb|MM| & Indexé, puis modifié à nouveau & \verb|MM taskflow.py|\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+%--------------------------------------------------------
+\subsection{Préparer un commit : git add}
+
+\begin{definition}[Indexer]
+\defi{Indexer} un fichier (en anglais \emph{to stage}), c'est copier sa version actuelle dans la zone de préparation,
+pour qu'elle figure dans le prochain commit. La commande est \codeinline{git add}.
+\end{definition}
+
+Malgré son nom, \codeinline{git add} sert à trois choses : commencer à suivre un nouveau fichier,
+indexer une modification d'un fichier déjà suivi et, au chapitre~4, marquer un conflit comme résolu.
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{4.1cm}p{10.3cm}@{}}
+\toprule
+\textbf{Commande} & \textbf{Effet}\\
+\midrule
+\codeinline{git add fichier} & Indexe ce fichier (et commence à le suivre s'il est nouveau).\\
+\codeinline{git add dossier/} & Indexe récursivement le contenu du dossier.\\
+\codeinline{git add .} & Indexe tout ce qui a changé sous le dossier courant : nouveaux fichiers non ignorés, modifications et, depuis \Git\ 2.0, suppressions.\\
+\codeinline{git add -A} & Comme \codeinline{git add .}, mais pour l'ensemble de l'arborescence du dépôt.\\
+\codeinline{git add -u} & Indexe seulement les fichiers \emph{déjà suivis} (modifications et suppressions), jamais les nouveaux.\\
+\codeinline{git add -p} & Mode interactif : \Git\ propose les modifications bloc par bloc, et vous choisissez celles à indexer.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Un point essentiel.} \codeinline{git add} enregistre la version du fichier \emph{au moment où la commande est exécutée}.
+Si vous modifiez le fichier ensuite, ces nouvelles modifications ne sont pas indexées : il faudra relancer \codeinline{git add}.
+C'est ce qui rend possible de composer un commit précis (TP~2).
+
+\textbf{Ce que la commande ne fait pas.} Elle ne crée pas de commit : rien n'entre dans l'historique. Et elle n'est pas définitive :
+la sortie de \codeinline{git status} indique d'ailleurs comment retirer un fichier de la zone de préparation
+(\codeinline{git restore --staged fichier}, étudiée au chapitre~3).
+
+\begin{attention}
+\textbf{Méfiez-vous de \codeinline{git add .}.} Cette commande indexe \emph{tout} : un fichier de configuration contenant un mot de passe,
+un jeton d'accès, un gros fichier temporaire. Prenez l'habitude de lire \codeinline{git status} avant d'indexer, de préférer \codeinline{git add fichier}
+tant que vous débutez et d'écrire un fichier \texttt{.gitignore} dès le début du projet.
+\end{attention}
+
+%--------------------------------------------------------
+\subsection{Ignorer des fichiers : .gitignore}\label{sec:gitignore}
+
+Certains fichiers ne doivent jamais être suivis : fichiers générés automatiquement, copies temporaires,
+secrets. Le fichier \texttt{.gitignore}, placé à la racine du projet, liste les motifs que \Git\ doit ignorer.
+Pour TaskFlow, Python génère un dossier \texttt{\_\_pycache\_\_} dès qu'un module est importé :
+
+\myinputlisting[ignore]{codes/gitignore-taskflow.txt}
+
+\textbf{Règles de syntaxe.}
+\begin{itemize}
+  \item une ligne par motif ; une ligne qui commence par \verb|#| est un commentaire ;
+  \item \codeinline{*} remplace n'importe quelle suite de caractères : \codeinline{*.pyc} désigne tous les fichiers \texttt{.pyc} ;
+  \item un motif qui se termine par \codeinline{/} ne désigne que des dossiers ;
+  \item un motif commencé par \verb|!| annule un motif précédent ;
+  \item un motif commencé par \codeinline{/} est relatif à la racine du dépôt.
+\end{itemize}
+
+Le fichier \texttt{.gitignore} est lui-même un fichier ordinaire, que l'on valide : l'ensemble de l'équipe partage ainsi les mêmes règles.
+Le dépôt GitHub \texttt{github/gitignore} propose des modèles prêts à l'emploi par langage.
+
+\begin{attention}
+\textbf{Limites.} \texttt{.gitignore} n'agit que sur les fichiers \emph{non suivis}. Un fichier déjà validé reste suivi, même si un motif le désigne
+(il faut alors le retirer du suivi, chapitre~3). Et ce n'est \emph{pas} un outil de sécurité : un secret qui a été validé une fois reste dans l'historique.
+\end{attention}
+
+%--------------------------------------------------------
+\subsection{Comparer : git diff}
+
+Avant de valider, on veut vérifier \emph{exactement} ce qui va l'être. La commande \codeinline{git diff} affiche les différences ligne à ligne.
+Selon les options, elle compare des zones différentes (figure~\ref{fig:diff-zones}).
+
+\figurelegende{fig_cycle03}{Les trois comparaisons de git diff entre le répertoire de travail, la zone de préparation et le dernier commit.}{fig:diff-zones}
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{5.4cm}p{9.0cm}@{}}
+\toprule
+\textbf{Commande} & \textbf{Ce qu'elle compare}\\
+\midrule
+\codeinline{git diff} & Répertoire de travail et zone de préparation : les modifications \emph{pas encore indexées}.\\
+\codeinline{git diff --staged} & Zone de préparation et dernier commit : ce qui sera inclus dans le \emph{prochain commit}. Synonyme : \codeinline{--cached}.\\
+\codeinline{git diff HEAD} & Répertoire de travail et dernier commit : l'ensemble des changements, indexés ou non.\\
+\codeinline{git diff --stat} & Un résumé : les fichiers touchés et le nombre de lignes ajoutées ou supprimées.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Lire une différence.} Voici le début d'un exemple réel (le contenu complet est étudié aux TP) :
+
+\begin{lstlisting}[style=terminal]
+diff --git a/taskflow.py b/taskflow.py
+index 3dfce0e..1a571f1 100644
+--- a/taskflow.py
++++ b/taskflow.py
+@@ -16,6 +16,11 @@ def lister_taches():
+         print(f"{numero}. [{marque}] {tache['titre']}")
+ 
+ 
++def terminer_tache(numero):
++    """Marque comme terminée la tâche portant ce numéro (à partir de 1)."""
++    taches[numero - 1]["terminee"] = True
++
++
+ if __name__ == "__main__":
+\end{lstlisting}
+
+\begin{itemize}
+  \item \texttt{diff --git a/taskflow.py b/taskflow.py} : le fichier comparé, dans sa version « a » (avant) et « b » (après) ;
+  \item \texttt{index 3dfce0e..1a571f1 100644} : les empreintes abrégées des deux contenus et le mode du fichier ;
+  \item \texttt{--- a/\dots} et \texttt{+++ b/\dots} : l'ancien et le nouveau fichier ;
+  \item \texttt{@@ -16,6 +16,11 @@} : un \emph{bloc} de modifications. Il couvre 6 lignes à partir de la ligne 16 de l'ancienne version,
+  et 11 lignes à partir de la ligne 16 de la nouvelle ;
+  \item les lignes précédées de \texttt{+} sont ajoutées, celles précédées de \texttt{-} supprimées, les autres sont du contexte inchangé.
+\end{itemize}
+
+Deux précisions importantes. D'abord, \codeinline{git diff} n'affiche \emph{rien} pour un fichier non suivi : pour \Git, il n'a pas de version antérieure.
+Ensuite, après un \codeinline{git add}, \codeinline{git diff} devient vide : les modifications ont quitté la comparaison « répertoire de travail contre index »
+et se trouvent maintenant dans \codeinline{git diff --staged}. Beaucoup de débutants croient à tort que leurs changements ont disparu.
+Si la sortie est longue, \Git\ l'ouvre dans un \emph{pager} (par défaut \texttt{less}) : on avance avec la barre d'espace et on le quitte avec la touche \texttt{q}.
+
+%--------------------------------------------------------
+\subsection{Enregistrer : git commit}
+
+\begin{definition}[Commit]
+Un \defi{commit} est un instantané du projet enregistré dans l'historique, accompagné de métadonnées :
+son auteur, sa date, un message et le commit qui le précède (son \emph{parent}).
+\end{definition}
+
+\textbf{Syntaxe.}
+\begin{itemize}
+  \item \codeinline{git commit} : valide la zone de préparation et ouvre l'éditeur pour saisir le message ;
+  \item \codeinline{git commit -m "message"} : fournit le message directement. En répétant \codeinline{-m}, on ajoute des paragraphes :
+  le premier est le sujet, les suivants le corps du message ;
+  \item \codeinline{git commit -a} : indexe d'abord tous les fichiers \emph{déjà suivis} qui ont changé, puis valide.
+  Pratique, mais elle supprime l'étape de relecture ; elle ne prend jamais en compte les nouveaux fichiers ;
+  \item \codeinline{git commit --amend} : remplace le dernier commit (réécriture de l'historique, chapitres~3 et~5).
+\end{itemize}
+
+\textbf{Ce que fait la commande.} Elle prend le contenu de la \emph{zone de préparation}, en fait un instantané, crée un commit
+dont le parent est le commit précédent, puis fait avancer la branche courante jusqu'à lui.
+Lisez bien : le commit contient \emph{l'index}, pas le répertoire de travail. Les modifications non indexées n'y entrent pas.
+
+\textbf{Lire la réponse de \Git.}
+
+\begin{lstlisting}[style=terminal]
+$ git commit -m "Ajoute la création et l'affichage des tâches"
+[main b726b4a] Ajoute la création et l'affichage des tâches
+ 1 file changed, 22 insertions(+)
+ create mode 100644 taskflow.py
+\end{lstlisting}
+
+\begin{itemize}
+  \item \texttt{[main b726b4a]} : la branche et l'empreinte abrégée du nouveau commit. Pour le tout premier commit d'un dépôt, \Git\ ajoute \texttt{(root-commit)},
+  car il n'a pas de parent ;
+  \item \texttt{1 file changed, 22 insertions(+)} : un résumé des lignes touchées ;
+  \item \texttt{create mode 100644 taskflow.py} : un nouveau fichier ordinaire est entré dans le dépôt (\texttt{100644} désigne un fichier non exécutable).
+\end{itemize}
+
+\textbf{Sans \codeinline{-m}.} \Git\ ouvre l'éditeur configuré au chapitre~1 avec un gabarit. Les lignes qui commencent par \verb|#| sont des commentaires, ignorés à l'enregistrement :
+
+\begin{lstlisting}[style=terminal]
+
+# Please enter the commit message for your changes. Lines starting
+# with '#' will be ignored, and an empty message aborts the commit.
+#
+# On branch main
+# Changes to be committed:
+#	modified:   README.md
+#
+\end{lstlisting}
+
+On écrit le message en haut du fichier, on enregistre et on ferme l'éditeur. Un message vide annule le commit
+(\texttt{Aborting commit due to empty commit message}). Si l'éditeur est \texttt{vi} et que vous ne savez plus en sortir : touche \texttt{Échap}, puis \verb|:q!| et \texttt{Entrée}.
+
+\textbf{Quand il n'y a rien à valider.} Si rien n'est indexé, \Git\ refuse de créer un commit vide :
+
+\begin{lstlisting}[style=terminal]
+$ git commit -m "Rien"
+On branch main
+nothing to commit, working tree clean
+\end{lstlisting}
+
+Si des fichiers sont modifiés mais non indexés, le message est \texttt{no changes added to commit (use "git add" and/or "git commit -a")} : il manque un \codeinline{git add}.
+
+%--------------------------------------------------------
+\subsection{Consulter l'historique : git log}
+
+\codeinline{git log} affiche les commits du plus récent au plus ancien, à partir du commit courant.
+Voici le début de l'historique de TaskFlow :
+
+\begin{lstlisting}[style=terminal]
+$ git log
+commit 3defa7e9ba73ff808558f7c76a4c5041cb139fb3
+Author: Alice Martin <alice.martin@example.com>
+Date:   Tue Nov 10 10:20:00 2026 +0100
+
+    Termine la première tâche dans l'exemple d'exécution
+
+commit a00d09ed844794e032b87a1241eae95c59870f2c
+Author: Alice Martin <alice.martin@example.com>
+Date:   Tue Nov 10 09:45:00 2026 +0100
+
+    Ajoute la fonction terminer_tache
+    
+    Elle marque comme terminée la tâche dont on donne le numéro.
+    Le numéro commence à 1, comme dans l'affichage de lister_taches.
+\end{lstlisting}
+
+Chaque entrée comporte l'empreinte complète du commit (40 chiffres hexadécimaux, comme au chapitre~1), l'auteur, la date et le message.
+Comme pour \codeinline{git diff}, un long résultat s'ouvre dans un \emph{pager} : la touche \texttt{q} le ferme.
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{5.6cm}p{8.8cm}@{}}
+\toprule
+\textbf{Commande} & \textbf{Effet}\\
+\midrule
+\codeinline{git log --oneline} & Une ligne par commit : empreinte abrégée et sujet. Idéal pour une vue d'ensemble.\\
+\codeinline{git log -2} & Limite l'affichage aux deux derniers commits (on peut choisir un autre nombre).\\
+\codeinline{git log --stat} & Ajoute, pour chaque commit, les fichiers touchés et le nombre de lignes modifiées.\\
+\codeinline{git log -p} & Ajoute les différences complètes de chaque commit.\\
+\codeinline{git log --format=fuller} & Distingue l'auteur et le \emph{committer}, avec leurs deux dates.\\
+\codeinline{git log --graph} & Dessine les branches sous forme de graphe (utile à partir du chapitre~4).\\
+\codeinline{git log --author="Alice"} & Filtre par auteur.\\
+\codeinline{git log -- taskflow.py} & Limite l'historique aux commits qui ont touché ce fichier.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+La commande \codeinline{git show} affiche un commit précis, avec son message et sa différence ; sans argument, elle montre le dernier commit.
+Pour désigner un commit, on peut utiliser son empreinte (complète ou abrégée), \texttt{HEAD} (le commit courant), \verb|HEAD~1| (son parent) ou \verb|HEAD~2| (son grand-parent).
+
+%--------------------------------------------------------
+\subsection{L'anatomie d'un commit}\label{sec:anatomie}
+
+Au chapitre~1, nous avons vu que \Git\ stocke des instantanés identifiés par une empreinte. Un commit en est la forme complète.
+Les commandes \codeinline{git cat-file -p HEAD} et \codeinline{git ls-tree HEAD} (des commandes de bas niveau, utiles pour comprendre)
+montrent son contenu réel :
+
+\begin{lstlisting}[style=terminal]
+$ git cat-file -p HEAD
+tree c53d0ba607f334e7993c81ccec4e94165fe734a9
+parent a00d09ed844794e032b87a1241eae95c59870f2c
+author Alice Martin <alice.martin@example.com> 1794302400 +0100
+committer Alice Martin <alice.martin@example.com> 1794302400 +0100
+
+Termine la première tâche dans l'exemple d'exécution
+\end{lstlisting}
+
+\begin{definition}[Anatomie d'un commit]
+Un commit est un objet immuable composé de :
+\begin{itemize}
+  \item \texttt{tree} : l'empreinte de l'\defi{arbre}, c'est-à-dire l'instantané de tous les fichiers et dossiers du projet ;
+  \item \texttt{parent} : l'empreinte du commit précédent (aucune pour le tout premier, plusieurs pour une fusion, chapitre~4) ;
+  \item \texttt{author} : le nom, l'adresse et la date de la personne qui a écrit la modification ;
+  \item \texttt{committer} : les mêmes informations pour la personne qui a enregistré le commit ;
+  \item le \emph{message}, après une ligne vide.
+\end{itemize}
+\end{definition}
+
+\begin{itemize}
+  \item \textbf{L'arbre.} L'arbre liste les fichiers du projet avec, pour chacun, un mode, un type, une empreinte et un nom.
+  \codeinline{git ls-tree HEAD} l'affiche. Les fichiers eux-mêmes sont des objets de type \texttt{blob}, identifiés par l'empreinte de leur contenu.
+  Un fichier inchangé d'un commit à l'autre garde la même empreinte : \Git\ ne le recopie pas (démonstration~3). C'est l'idée « instantané, pas différences » du chapitre~1.
+  \item \textbf{Auteur et committer.} Ils sont identiques ici. Ils diffèrent quand quelqu'un applique le travail d'un autre ou réécrit un commit
+  (chapitre~5) : l'auteur reste celui qui a écrit la modification, le committer celui qui l'a enregistrée.
+  \item \textbf{La date.} Elle est stockée comme un nombre de secondes depuis le 1\up{er} janvier 1970 (\texttt{1794302400}) suivi du décalage horaire (\texttt{+0100}).
+  \item \textbf{L'empreinte du commit.} C'est le \texttt{SHA-1} du contenu ci-dessus. Changer un mot du message, la date ou le parent produit un autre commit,
+  avec une autre empreinte : c'est ce qui rend l'historique infalsifiable à l'insu de \Git.
+  \item \textbf{Un commit n'est pas une différence.} Quand \codeinline{git show} affiche des lignes ajoutées ou supprimées, \Git\ les calcule à la volée
+  en comparant l'arbre du commit à celui de son parent.
+\end{itemize}
+
+Les commits forment une chaîne : chacun désigne son parent. La branche \texttt{main} est un simple pointeur vers le dernier d'entre eux, et \texttt{HEAD}
+désigne la branche courante (figure~\ref{fig:chaine-commits}). C'est pourquoi le fichier \texttt{.git/HEAD} contenait \texttt{ref: refs/heads/main}.
+
+\figurelegende{fig_cycle02}{Les cinq premiers commits de TaskFlow : une chaîne de commits, une branche (main) et HEAD. Le détail du dernier commit est reproduit en dessous.}{fig:chaine-commits}
+
+%--------------------------------------------------------
+\subsection{Rédiger de bons messages de commit}
+
+Le message est la partie du commit qui reste lisible des années plus tard. Un bon message répond à deux questions :
+\emph{que change ce commit ?} (le sujet) et, si ce n'est pas évident, \emph{pourquoi ?} (le corps).
+
+\textbf{Les recommandations du livre \emph{Pro Git} et du projet Git.}
+\begin{enumerate}
+  \item une \textbf{première ligne} (le \emph{sujet}) d'au plus 50 caractères environ, qui résume la modification ;
+  \item une \textbf{ligne vide}, puis un \textbf{corps} facultatif, avec des retours à la ligne autour de 72 caractères, qui explique le \emph{pourquoi} ;
+  \item le sujet est écrit \textbf{à l'impératif} : « Corrige le bogue » et non « Bogue corrigé ».
+\end{enumerate}
+Ces recommandations ont une raison pratique : des outils comme \codeinline{git log --oneline} n'affichent que le sujet, et le courrier électronique
+(avec lequel \Git\ est né) coupe les longues lignes.
+Ce sont des recommandations, non des règles imposées par \Git\ : rien n'empêche techniquement d'écrire « zut ».
+
+\begin{remarque*}
+\textbf{Convention du livre.} En français, nous employons la forme « Ajoute », « Corrige », « Ignore » : c'est à la fois l'impératif singulier
+des verbes en \emph{-er} et le présent de l'indicatif à la troisième personne, qui se lit « Ce commit ajoute\dots ». Choisissez une forme et gardez-la dans tout le projet.
+C'est une convention de ce livre, pas une règle de \Git.
+\end{remarque*}
+
+\textbf{Un commit, une idée.} Un commit \emph{atomique} regroupe une seule modification logique : il est facile à relire,
+à comprendre, à annuler. Un commit qui mélange une nouvelle fonction, une correction et un changement de mise en forme est difficile à relire et impossible à annuler partiellement.
+C'est précisément à cela que sert la zone de préparation.
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{4.3cm}p{4.2cm}p{5.5cm}@{}}
+\toprule
+\textbf{Message à éviter} & \textbf{Défaut} & \textbf{Meilleure formulation}\\
+\midrule
+« modifs » & Ne dit rien. & Ajoute la fonction \texttt{terminer\_tache}\\
+« fix » & Quoi ? Où ? & Corrige le numéro décalé dans \texttt{terminer\_tache}\\
+« Mise à jour de taskflow.py » & Cite le fichier, pas le changement. & Affiche une croix devant les tâches terminées\\
+« ça marche enfin !! » & Parle de l'auteur, pas du code. & Gère le cas d'un numéro de tâche inexistant\\
+« Ajoute terminer\_tache, change le README et ignore les .pyc » & Trois idées dans un commit. & Trois commits, un par idée\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+%--------------------------------------------------------
+\subsection{Introduction aux conventions de messages}
+
+Dans beaucoup d'équipes, on formalise davantage les messages afin que des outils puissent les lire.
+La plus répandue est la spécification \emph{Conventional Commits} (« commits conventionnels »), version 1.0.0.
+Il s'agit d'une \textbf{convention de la communauté}, pas d'une fonctionnalité de \Git\ : rien dans \Git\ ne l'impose ni ne la vérifie.
+
+\textbf{Structure.}
+
+\begin{lstlisting}[style=texte]
+<type>[portée facultative][!]: <description>
+
+[corps facultatif]
+
+[pied(s) facultatif(s)]
+\end{lstlisting}
+
+\textbf{Exemples} (le type reste en anglais, la description peut être en français) :
+
+\begin{lstlisting}[style=texte]
+feat: ajoute la fonction terminer_tache
+fix: corrige le numéro décalé dans terminer_tache
+docs: explique l'installation dans le README
+feat(api)!: renomme lister_taches en afficher_taches
+\end{lstlisting}
+
+\begin{itemize}
+  \item Le type \texttt{feat} introduit une nouvelle fonctionnalité ; le type \texttt{fix} corrige un bogue. Ce sont les deux seuls types dont la spécification
+  définit le sens, en lien avec le versionnement sémantique : \texttt{fix} correspond à une version \emph{patch}, \texttt{feat} à une version \emph{mineure}.
+  \item Un changement qui casse la compatibilité (\emph{breaking change}) se signale par un \verb|!| après le type (ou la portée), ou par un pied de message \texttt{BREAKING CHANGE}.
+  Il correspond à une version \emph{majeure}.
+  \item D'autres types sont permis. Les plus courants, issus d'une convention voisine (celle d'Angular, reprise par l'outil \texttt{commitlint}), sont
+  \texttt{docs}, \texttt{style}, \texttt{refactor}, \texttt{perf}, \texttt{test}, \texttt{build}, \texttt{ci} et \texttt{chore}.
+  Ils n'ont pas de sens imposé par la spécification.
+  \item La \emph{portée} entre parenthèses (par exemple \texttt{(api)}) indique la partie du projet concernée.
+\end{itemize}
+
+\textbf{À quoi cela sert.} À générer automatiquement un journal des changements et à déterminer le numéro de version suivant ;
+nous y reviendrons avec l'automatisation (chapitres~10 et~11). \textbf{Le prix à payer :} de la discipline, souvent des outils de contrôle, et une courbe d'apprentissage.
+Pour TaskFlow, nous gardons pour l'instant de simples phrases françaises ; l'important est que \emph{toute} l'équipe adopte la même règle.
+
+\begin{attention}
+\textbf{Distinguer le officiel du conventionnel.} Les recommandations de forme du sujet (50 caractères, impératif) viennent du livre \emph{Pro Git}
+et de la documentation du projet Git. Conventional Commits est une spécification tierce. Aucune des deux n'est appliquée par \Git\ lui-même :
+c'est à l'équipe de les adopter et, si elle le souhaite, de les faire vérifier par des outils (chapitre~11).
+\end{attention}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Démonstrations}
+
+Les démonstrations utilisent un dépôt jetable \texttt{/tmp/essai-git}, pour ne pas toucher à TaskFlow. Elles sont à lire puis à rejouer.
+Sous Windows (Git Bash), \texttt{/tmp} existe aussi.
+
+%--------------------------------------------------------
+\subsection{Démonstration 1 : ce que crée git init}
+
+\textbf{Contexte.} Nous partons d'un dossier vide et voulons voir ce que \codeinline{git init} y change.
+
+\textbf{État avant.} Hors d'un dépôt, \codeinline{git status} échoue :
+
+\begin{lstlisting}[style=terminal]
+$ mkdir /tmp/essai-git && cd /tmp/essai-git
+$ git status
+fatal: not a git repository (or any of the parent directories): .git
+\end{lstlisting}
+
+\textbf{Commandes et résultats.}
+
+\begin{lstlisting}[style=terminal]
+$ git init
+Initialized empty Git repository in /tmp/essai-git/.git/
+$ ls -a
+.  ..  .git
+$ ls .git
+HEAD  branches  config  description  hooks  info  objects  refs
+$ cat .git/HEAD
+ref: refs/heads/main
+$ git init
+Reinitialized existing Git repository in /tmp/essai-git/.git/
+\end{lstlisting}
+
+\textbf{Interprétation.} Le seul changement est l'apparition du dossier caché \texttt{.git} (l'option \codeinline{-a} de \codeinline{ls} affiche les fichiers cachés).
+\texttt{HEAD} pointe vers la branche \texttt{main}, qui n'existe pas encore faute de commit : c'est le réglage \texttt{init.defaultBranch} du chapitre~1.
+Relancer \codeinline{git init} ne détruit rien.
+
+\textbf{Vérification.} \codeinline{git status} répond maintenant \texttt{On branch main} puis \texttt{No commits yet} : le dossier est un dépôt, encore vide.
+
+%--------------------------------------------------------
+\subsection{Démonstration 2 : une modification traverse les trois zones}
+
+\textbf{Contexte.} Nous créons deux fichiers, puis nous suivons l'un d'eux à travers ses états grâce au format court de \codeinline{git status}.
+
+\textbf{Première étape : de « non suivi » à « validé ».}
+
+\begin{lstlisting}[style=terminal]
+$ printf 'premiere ligne\n' > notes.txt
+$ printf 'rien a signaler\n' > liste.txt
+$ git status -s
+?? liste.txt
+?? notes.txt
+$ git add notes.txt liste.txt
+$ git status -s
+A  liste.txt
+A  notes.txt
+$ git commit -m "Ajoute notes.txt et liste.txt"
+[main (root-commit) 52939e6] Ajoute notes.txt et liste.txt
+ 2 files changed, 2 insertions(+)
+ create mode 100644 liste.txt
+ create mode 100644 notes.txt
+\end{lstlisting}
+
+Les fichiers sont passés de \texttt{??} (non suivis) à \texttt{A} (indexés), puis ont été validés. Notez \texttt{(root-commit)} : c'est le tout premier commit.
+
+\textbf{Deuxième étape : modifier, comparer, indexer.}
+
+\begin{lstlisting}[style=terminal]
+$ printf 'deuxieme ligne\n' >> notes.txt
+$ git status -s
+ M notes.txt
+$ git diff
+diff --git a/notes.txt b/notes.txt
+index 11996b3..36e1082 100644
+--- a/notes.txt
++++ b/notes.txt
+@@ -1 +1,2 @@
+ premiere ligne
++deuxieme ligne
+$ git add notes.txt
+$ git status -s
+M  notes.txt
+$ git diff
+$ git diff --staged
+diff --git a/notes.txt b/notes.txt
+index 11996b3..36e1082 100644
+--- a/notes.txt
++++ b/notes.txt
+@@ -1 +1,2 @@
+ premiere ligne
++deuxieme ligne
+$ git commit -m "Complete notes.txt"
+[main 590ae00] Complete notes.txt
+ 1 file changed, 1 insertion(+)
+\end{lstlisting}
+
+\textbf{Interprétation.} La colonne \texttt{M} se déplace : en deuxième position (\verb*| M|), la modification est dans le répertoire de travail seulement ;
+en première position (\verb*|M |), elle est dans la zone de préparation. Après \codeinline{git add}, \codeinline{git diff} ne répond plus rien
+et le même contenu apparaît dans \codeinline{git diff --staged}. Le commit n'a modifié que \texttt{notes.txt} : \texttt{liste.txt} est resté intact.
+
+\textbf{Vérification.} \codeinline{git log --oneline} affiche deux commits ; \codeinline{git status} indique que le répertoire de travail est propre.
+
+\begin{lstlisting}[style=terminal]
+$ git log --oneline
+590ae00 Complete notes.txt
+52939e6 Ajoute notes.txt et liste.txt
+\end{lstlisting}
+
+%--------------------------------------------------------
+\subsection{Démonstration 3 : lire un commit de l'intérieur}
+
+\textbf{Contexte.} Nous inspectons le dernier commit du dépôt de la démonstration~2 pour vérifier que \texttt{liste.txt}, inchangé, n'a pas été recopié.
+
+\textbf{Commandes et résultats.}
+
+\begin{lstlisting}[style=terminal]
+$ git cat-file -t HEAD
+commit
+$ git cat-file -p HEAD
+tree f4c687be67a954299fe5406437ea772c18dae8a9
+parent 52939e6c900dff709234e778d4098474a67875de
+author Alice Martin <alice.martin@example.com> 1794229800 +0100
+committer Alice Martin <alice.martin@example.com> 1794229800 +0100
+
+Complete notes.txt
+$ git ls-tree HEAD
+100644 blob 3d638c633895b4aac4ef84ffa250e7db33041146	liste.txt
+100644 blob 36e108251214d97df2807c5279d180df135aaefe	notes.txt
+$ git ls-tree HEAD~1
+100644 blob 3d638c633895b4aac4ef84ffa250e7db33041146	liste.txt
+100644 blob 11996b3dafa1d3f1ad29178cf71d924489d8f548	notes.txt
+\end{lstlisting}
+
+\textbf{Interprétation.} \codeinline{git cat-file -t HEAD} confirme que \texttt{HEAD} désigne un objet de type \texttt{commit}.
+Son \texttt{parent} est l'empreinte du premier commit (\texttt{52939e6\dots}). Comparez les deux arbres : l'empreinte de \texttt{liste.txt} est la même
+(\texttt{3d638c6\dots}) dans les deux commits, alors que celle de \texttt{notes.txt} a changé (\texttt{11996b3\dots} puis \texttt{36e1082\dots}).
+Le fichier inchangé est donc \emph{partagé} entre les deux instantanés.
+
+\textbf{Vérification.} \codeinline{git cat-file -p HEAD:notes.txt} affiche le contenu du fichier à cet instant (deux lignes) :
+\Git\ retrouve le contenu à partir de son empreinte.
+
+\begin{lstlisting}[style=terminal]
+$ git cat-file -p HEAD:notes.txt
+premiere ligne
+deuxieme ligne
+\end{lstlisting}
+
+Pour nettoyer : \codeinline{cd} puis \codeinline{rm -rf /tmp/essai-git}.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Travaux pratiques}
+
+%--------------------------------------------------------
+\subsection{TP 1 : construire l'historique initial de TaskFlow}
+
+\begin{tp}[Construire l'historique initial de TaskFlow]~
+
+\tpsec{Objectif}
+Créer le dépôt de TaskFlow et y enregistrer trois commits : le README, le premier code, puis le fichier \texttt{.gitignore}.
+
+\tpsec{Environnement et prérequis}
+Linux, macOS ou Git Bash sous Windows. \Git\ configuré (chapitre~1) et \texttt{Python}~3 installé
+(\codeinline{python3 --version} doit répondre ; sous Windows, la commande est parfois \codeinline{py}). Le dossier \texttt{\home/dev/taskflow} existe et est vide.
+
+\tpsec{Fichiers nécessaires}
+Trois fichiers que vous allez créer avec votre éditeur : \texttt{README.md}, \texttt{taskflow.py} et \texttt{.gitignore}. Leur contenu exact est donné dans
+la correction (utilisez-le tel quel, pour obtenir les mêmes résultats que le livre).
+
+\tpsec{Étapes}
+\begin{enumerate}
+  \item Placez-vous dans le dossier du projet et constatez que ce n'est pas encore un dépôt :
+        \codeinline{cd ~/dev/taskflow} puis \codeinline{git status}.
+  \item Initialisez le dépôt avec \codeinline{git init}, puis relancez \codeinline{git status}.
+  \item Créez le fichier \texttt{README.md}, puis observez : \codeinline{git status}.
+  \item Indexez-le avec \codeinline{git add README.md}, puis relancez \codeinline{git status}.
+  \item Validez : \codeinline{git commit -m "Initialise le projet TaskFlow avec un README"}.
+  \item Créez \texttt{taskflow.py}, lancez-le avec \codeinline{python3 taskflow.py}, puis indexez-le et validez-le avec le message
+        \og Ajoute la création et l'affichage des tâches \fg.
+  \item Simulez l'usage du module, qui crée le dossier \texttt{\_\_pycache\_\_} : \codeinline{python3 -c "import taskflow"}, puis lancez \codeinline{git status}.
+  \item Créez le fichier \texttt{.gitignore}, relancez \codeinline{git status}, puis indexez et validez avec le message \og Ignore les fichiers générés par Python \fg.
+  \item Vérifiez : \codeinline{git log --oneline}, \codeinline{git status} et \codeinline{git ls-files}.
+\end{enumerate}
+
+\tpsec{Résultats attendus}
+\begin{itemize}
+  \item étape~1 : \texttt{fatal: not a git repository (or any of the parent directories): .git} ;
+  \item étape~2 : \texttt{Initialized empty Git repository in /home/alice/dev/taskflow/.git/} puis \texttt{No commits yet} ;
+  \item étape~3 : \texttt{README.md} apparaît sous \texttt{Untracked files} ;
+  \item étape~4 : \texttt{README.md} apparaît sous \texttt{Changes to be committed}, étiqueté \texttt{new file} ;
+  \item étape~5 : \texttt{[main (root-commit) f3a6fd4] Initialise le projet TaskFlow avec un README} ;
+  \item étape~7 : \texttt{\_\_pycache\_\_/} apparaît sous \texttt{Untracked files} ;
+  \item étape~8 : \texttt{\_\_pycache\_\_/} disparaît de la liste, \texttt{.gitignore} apparaît à sa place.
+\end{itemize}
+
+\tpsec{Vérifications à effectuer}
+À l'étape~9, \codeinline{git log --oneline} affiche trois lignes (avec des empreintes différentes des vôtres),
+\codeinline{git status} indique \texttt{nothing to commit, working tree clean} et \codeinline{git ls-files} liste \texttt{.gitignore}, \texttt{README.md} et \texttt{taskflow.py}.
+
+\tpsec{Erreurs possibles et résolution}
+\begin{itemize}
+  \item \texttt{Author identity unknown} : l'identité n'est pas configurée (chapitre~1). \Git\ propose lui-même les deux commandes \codeinline{git config --global} à exécuter.
+  \item \texttt{fatal: pathspec 'readme.md' did not match any files} : faute de frappe ou de casse dans le nom du fichier ; vérifiez avec \codeinline{ls}.
+  \item l'éditeur s'ouvre au moment du commit : vous avez oublié l'option \codeinline{-m}. Saisissez le message, enregistrez, fermez (ou annulez avec un message vide).
+  \item \texttt{nothing to commit} : vous avez oublié \codeinline{git add} (ou le fichier n'a pas changé).
+  \item \texttt{python3 : commande introuvable} : installez \texttt{Python}~3 (\codeinline{sudo apt install python3} sous Debian ou Ubuntu).
+\end{itemize}
+\end{tp}
+
+\begin{correction}
+\textbf{Contenu des fichiers.} \texttt{README.md} :
+
+\myinputlisting[texte]{codes/readme-taskflow.md}
+
+\texttt{taskflow.py} (première version) :
+
+\myinputlisting[python]{codes/taskflow-v1.py}
+
+\texttt{.gitignore} :
+
+\myinputlisting[ignore]{codes/gitignore-taskflow.txt}
+
+\textbf{Déroulé et explications.}
+
+\begin{lstlisting}[style=terminal]
+$ cd ~/dev/taskflow
+$ git status
+fatal: not a git repository (or any of the parent directories): .git
+$ git init
+Initialized empty Git repository in /home/alice/dev/taskflow/.git/
+$ git status
+On branch main
+
+No commits yet
+
+nothing to commit (create/copy files and use "git add" to track)
+\end{lstlisting}
+
+Le dossier est un dépôt, mais vide : aucune branche réelle n'existe tant qu'il n'y a pas de commit. Après la création du README :
+
+\begin{lstlisting}[style=terminal]
+$ git status -s
+?? README.md
+$ git add README.md
+$ git status
+On branch main
+
+No commits yet
+
+Changes to be committed:
+  (use "git rm --cached <file>..." to unstage)
+	new file:   README.md
+
+$ git commit -m "Initialise le projet TaskFlow avec un README"
+[main (root-commit) f3a6fd4] Initialise le projet TaskFlow avec un README
+ 1 file changed, 4 insertions(+)
+ create mode 100644 README.md
+\end{lstlisting}
+
+Remarquez l'indication \texttt{git rm -{}-cached} pour annuler l'indexation avant tout commit : sans commit antérieur, il n'y a rien à restaurer, d'où une suggestion différente de celle
+que nous verrons au TP~2. Pour la suite :
+
+\begin{lstlisting}[style=terminal]
+$ python3 taskflow.py
+1. [ ] Écrire le chapitre 2
+2. [ ] Relire le chapitre 1
+$ git status -s
+?? taskflow.py
+$ git add taskflow.py
+$ git commit -m "Ajoute la création et l'affichage des tâches"
+[main b726b4a] Ajoute la création et l'affichage des tâches
+ 1 file changed, 22 insertions(+)
+ create mode 100644 taskflow.py
+$ python3 -c "import taskflow"
+$ git status
+On branch main
+Untracked files:
+  (use "git add <file>..." to include in what will be committed)
+	__pycache__/
+
+nothing added to commit but untracked files present (use "git add" to track)
+\end{lstlisting}
+
+Cet \texttt{import} a fait créer le dossier \texttt{\_\_pycache\_\_/}, que \Git\ signale comme non suivi : c'est exactement ce que \texttt{.gitignore} doit empêcher. Une fois ce fichier créé :
+
+\begin{lstlisting}[style=terminal]
+$ git status
+On branch main
+Untracked files:
+  (use "git add <file>..." to include in what will be committed)
+	.gitignore
+
+nothing added to commit but untracked files present (use "git add" to track)
+$ git add .gitignore
+$ git commit -m "Ignore les fichiers générés par Python"
+[main 9586678] Ignore les fichiers générés par Python
+ 1 file changed, 3 insertions(+)
+ create mode 100644 .gitignore
+$ git log --oneline
+9586678 Ignore les fichiers générés par Python
+b726b4a Ajoute la création et l'affichage des tâches
+f3a6fd4 Initialise le projet TaskFlow avec un README
+\end{lstlisting}
+
+\texttt{\_\_pycache\_\_/} n'est plus listé : il est ignoré, alors que \texttt{.gitignore} lui-même, fichier ordinaire, est apparu et a été validé.
+L'historique compte trois commits, chacun avec une idée unique.
+\end{correction}
+
+%--------------------------------------------------------
+\subsection{TP 2 : composer un commit précis}
+
+\begin{tp}[Composer un commit précis]~
+
+\tpsec{Objectif}
+Vérifier que le commit contient la zone de préparation et non le répertoire de travail : on indexe une modification, on en fait une seconde,
+et l'on ne valide que la première. Puis on améliore des messages de commit.
+
+\tpsec{Environnement et prérequis}
+Le TP~1 est terminé : le dépôt TaskFlow contient trois commits et un répertoire de travail propre.
+
+\tpsec{Fichiers nécessaires}
+Le fichier \texttt{taskflow.py} du TP~1. Vous y ajouterez, avant le bloc \texttt{if \_\_name\_\_ == "\_\_main\_\_":}, la fonction suivante :
+
+\begin{lstlisting}[style=python]
+def terminer_tache(numero):
+    """Marque comme terminée la tâche portant ce numéro (à partir de 1)."""
+    taches[numero - 1]["terminee"] = True
+\end{lstlisting}
+
+\tpsec{Étapes}
+\begin{enumerate}
+  \item Ajoutez la fonction \texttt{terminer\_tache} (avec deux lignes vides avant le bloc \texttt{if}), enregistrez, puis lancez \codeinline{git status} et \codeinline{git diff}.
+  \item Indexez le fichier avec \codeinline{git add taskflow.py}, puis lancez \codeinline{git status}, \codeinline{git diff} et \codeinline{git diff --staged}.
+  \item Faites une \emph{seconde} modification : dans le bloc \texttt{if}, insérez la ligne \texttt{\ \ \ \ terminer\_tache(1)} juste avant \texttt{lister\_taches()}.
+        Lancez \codeinline{git status -s}, \codeinline{git diff}, \codeinline{git diff --staged} et \codeinline{git diff HEAD}.
+  \item Validez \emph{sans} refaire \codeinline{git add}, avec un sujet et un corps :
+\begin{lstlisting}[style=terminal]
+$ git commit -m "Ajoute la fonction terminer_tache" -m "Elle marque comme terminée la tâche dont on donne le numéro.
+Le numéro commence à 1, comme dans l'affichage de lister_taches."
+\end{lstlisting}
+  \item Lancez \codeinline{git status}, puis indexez et validez la seconde modification avec le message
+        \og Termine la première tâche dans l'exemple d'exécution \fg.
+  \item Vérifiez : \codeinline{python3 taskflow.py}, \codeinline{git log --oneline} et \codeinline{git log --stat -2}.
+  \item \emph{Réflexion (sans commande).} Réécrivez en bons messages : (a) \og modifs \fg, (b) \og Mise à jour de taskflow.py \fg, (c) \og fix \fg
+        (pour une correction du numéro de tâche), (d) un seul commit qui ajoute une fonction \emph{et} corrige une faute dans le README.
+\end{enumerate}
+
+\tpsec{Résultats attendus}
+\begin{itemize}
+  \item étape~1 : \texttt{modified: taskflow.py} sous \texttt{Changes not staged for commit} ; \codeinline{git diff} montre cinq lignes ajoutées ;
+  \item étape~2 : le fichier passe sous \texttt{Changes to be committed} ; \codeinline{git diff} n'affiche plus rien ; \codeinline{git diff --staged} affiche les cinq lignes ;
+  \item étape~3 : \texttt{MM taskflow.py} ;
+  \item étape~4 : \texttt{1 file changed, 5 insertions(+)} : seule la fonction entre dans le commit ;
+  \item étape~5 : après le premier commit, \texttt{taskflow.py} reste \emph{modifié} ; le second commit indique \texttt{1 file changed, 1 insertion(+)}.
+\end{itemize}
+
+\tpsec{Vérifications à effectuer}
+\codeinline{python3 taskflow.py} affiche \texttt{1. [x] Écrire le chapitre 2} puis \texttt{2. [ ] Relire le chapitre 1}.
+\codeinline{git log --oneline} affiche cinq commits ; \codeinline{git status} indique un répertoire de travail propre.
+
+\tpsec{Erreurs possibles et résolution}
+\begin{itemize}
+  \item \texttt{IndexError: list index out of range} à l'exécution : \texttt{terminer\_tache(1)} est appelée avant l'ajout des tâches ; replacez la ligne
+  juste avant \texttt{lister\_taches()}, après les deux \texttt{ajouter\_tache}.
+  \item \codeinline{git diff} ne montre rien alors que vous avez modifié le fichier : il a déjà été indexé ; utilisez \codeinline{git diff --staged}.
+  \item le second commit contient \emph{aussi} la seconde modification : vous avez relancé \codeinline{git add} (ou utilisé \codeinline{git commit -a}) avant de valider.
+  \item le corps du message n'apparaît pas : vous n'avez mis qu'un seul \codeinline{-m}.
+\end{itemize}
+\end{tp}
+
+\begin{correction}
+\textbf{Étape 1.} Le fichier est modifié, pas encore indexé :
+
+\begin{lstlisting}[style=terminal]
+$ git status
+On branch main
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+	modified:   taskflow.py
+
+no changes added to commit (use "git add" and/or "git commit -a")
+\end{lstlisting}
+
+\textbf{Étape 2.} Après \codeinline{git add}, le fichier change de rubrique ; la suggestion pour annuler l'indexation est maintenant \codeinline{git restore --staged}
+(le chapitre~3 l'étudie), car il existe un commit antérieur vers lequel revenir :
+
+\begin{lstlisting}[style=terminal]
+$ git add taskflow.py
+$ git status
+On branch main
+Changes to be committed:
+  (use "git restore --staged <file>..." to unstage)
+	modified:   taskflow.py
+
+$ git diff
+$ git diff --staged
+diff --git a/taskflow.py b/taskflow.py
+index 3dfce0e..1a571f1 100644
+--- a/taskflow.py
++++ b/taskflow.py
+@@ -16,6 +16,11 @@ def lister_taches():
+         print(f"{numero}. [{marque}] {tache['titre']}")
+ 
+ 
++def terminer_tache(numero):
++    """Marque comme terminée la tâche portant ce numéro (à partir de 1)."""
++    taches[numero - 1]["terminee"] = True
++
++
+ if __name__ == "__main__":
+\end{lstlisting}
+
+\textbf{Étape 3.} Le fichier est à la fois indexé et modifié, deux versions différentes coexistent :
+
+\begin{lstlisting}[style=terminal]
+$ git status -s
+MM taskflow.py
+$ git diff
+diff --git a/taskflow.py b/taskflow.py
+index 1a571f1..79920a4 100644
+--- a/taskflow.py
++++ b/taskflow.py
+@@ -24,4 +24,5 @@ def terminer_tache(numero):
+ if __name__ == "__main__":
+     ajouter_tache("Écrire le chapitre 2")
+     ajouter_tache("Relire le chapitre 1")
++    terminer_tache(1)
+     lister_taches()
+\end{lstlisting}
+
+\codeinline{git diff} ne montre que la seconde modification (index contre répertoire de travail) ; \codeinline{git diff --staged} montre la première
+(la fonction), et \codeinline{git diff HEAD} les deux ensemble.
+
+\textbf{Étape 4.} Le commit ne prend que la zone de préparation :
+
+\begin{lstlisting}[style=terminal]
+$ git commit -m "Ajoute la fonction terminer_tache" -m "Elle marque ..."
+[main a00d09e] Ajoute la fonction terminer_tache
+ 1 file changed, 5 insertions(+)
+$ git status
+On branch main
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+	modified:   taskflow.py
+
+no changes added to commit (use "git add" and/or "git commit -a")
+\end{lstlisting}
+
+Le commit n'a emporté que \emph{cinq} lignes : la fonction. La ligne \texttt{terminer\_tache(1)} est restée dans le répertoire de travail. C'est la preuve que
+\textbf{le commit contient l'index, pas le répertoire de travail}.
+
+\textbf{Étape 5 et vérification.}
+
+\begin{lstlisting}[style=terminal]
+$ git add taskflow.py
+$ git commit -m "Termine la première tâche dans l'exemple d'exécution"
+[main 3defa7e] Termine la première tâche dans l'exemple d'exécution
+ 1 file changed, 1 insertion(+)
+$ python3 taskflow.py
+1. [x] Écrire le chapitre 2
+2. [ ] Relire le chapitre 1
+$ git log --oneline
+3defa7e Termine la première tâche dans l'exemple d'exécution
+a00d09e Ajoute la fonction terminer_tache
+9586678 Ignore les fichiers générés par Python
+b726b4a Ajoute la création et l'affichage des tâches
+f3a6fd4 Initialise le projet TaskFlow avec un README
+\end{lstlisting}
+
+Le fichier \texttt{taskflow.py} final est disponible dans les sources du livre sous le nom \texttt{codes/taskflow-v3.py} ; comparez-le avec le vôtre.
+
+\textbf{Étape 7 : propositions de messages.}
+\begin{itemize}
+  \item (a) \og Ajoute la fonction terminer\_tache \fg{} : un sujet doit dire \emph{ce qui change} ;
+  \item (b) \og Affiche une croix devant les tâches terminées \fg{} : décrire le comportement, non le nom du fichier ;
+  \item (c) \og Corrige le numéro décalé dans terminer\_tache \fg{} : préciser le problème et l'endroit, éventuellement en expliquant la cause dans le corps ;
+  \item (d) \emph{deux commits} : \og Ajoute la fonction x \fg{} et \og Corrige une faute dans le README \fg{}. On utilise \codeinline{git add} (voire \codeinline{git add -p}) pour séparer les modifications.
+\end{itemize}
+\end{correction}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Pièges et bonnes pratiques}
+
+Les erreurs ci-dessous sont classées par gravité croissante.
+
+\begin{pieges}
+\textbf{Erreurs sans gravité (mais coûteuses en temps).}
+\begin{itemize}
+  \item \textbf{Croire que les changements ont disparu après \codeinline{git add}.} \codeinline{git diff} devient vide car les modifications sont dans la zone de préparation ;
+  \codeinline{git diff --staged} les montre. \emph{Bonne pratique :} avant chaque commit, lire \codeinline{git status} puis \codeinline{git diff --staged}.
+  \item \textbf{Oublier \codeinline{-m} et rester bloqué dans l'éditeur.} \emph{Bonne pratique :} configurer un éditeur familier (chapitre~1), ou utiliser \codeinline{-m} pour les messages courts.
+  \item \textbf{Ne pas savoir quitter le \emph{pager}.} La sortie longue de \codeinline{git log} ou \codeinline{git diff} s'affiche page par page : la touche \texttt{q} quitte.
+  \item \textbf{Écrire des messages vagues.} \og modifs \fg{} ou \og fix \fg{} ne servent à rien dans un historique de six mois. \emph{Bonne pratique :} un sujet qui dit ce qui change, à la manière de la section~10.
+  \item \textbf{Croire que \codeinline{.gitignore} agit sur un fichier déjà validé.} Il ne s'applique qu'aux fichiers non suivis.
+\end{itemize}
+
+\textbf{Erreurs pouvant entraîner une perte de données.}
+\begin{itemize}
+  \item \textbf{Supprimer le dossier \texttt{.git}.} Il contient tout l'historique : sans lui, il ne reste que le répertoire de travail. Ne le touchez jamais à la main.
+  \item \textbf{Compter sur Git pour protéger des fichiers non validés.} Un fichier non suivi, ou modifié mais pas validé, n'existe nulle part ailleurs que dans le répertoire de travail :
+  \Git\ n'en garde aucune copie. \emph{Bonne pratique :} valider souvent, par petites étapes.
+  \item \textbf{Attendre trop longtemps entre deux commits.} Entre deux commits, rien ne permet de revenir en arrière. Des journées de travail dans un seul commit sont presque impossibles à démêler.
+\end{itemize}
+
+\textbf{Mauvaises pratiques présentant un risque de sécurité.}
+\begin{itemize}
+  \item \textbf{Valider un secret} (mot de passe, jeton d'accès, clé privée, fichier \texttt{.env}). Une fois dans l'historique, le secret y reste, même si un commit ultérieur le supprime :
+  s'il a été publié, considérez-le comme compromis et changez-le. \emph{Bonne pratique :} écrire le \texttt{.gitignore} \emph{avant} le premier \codeinline{git add .}, et relire \codeinline{git status}.
+  \item \textbf{Utiliser \codeinline{git add .} et \codeinline{git commit -a} sans relecture.} Ils sont commodes, mais ils indexent tout ce qui a changé, y compris ce qui n'aurait pas dû l'être.
+  \item \textbf{Valider de gros fichiers générés ou binaires} (archives, bases de données, dossiers de dépendances) : ils alourdissent durablement l'historique de tous les clones.
+  \item \textbf{Mettre des données personnelles dans les messages ou les fichiers.} L'historique d'un dépôt public est public, et pour toujours.
+\end{itemize}
+\end{pieges}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Quiz d'auto-évaluation}
+
+\begin{quiz}
+Chaque question n'a qu'une seule bonne réponse. Répondez d'abord de tête, puis lisez la correction.
+
+\begin{qcm}
+Que fait exactement \codeinline{git init} dans un dossier de projet ?
+\begin{choix}
+  \item Elle crée un premier commit vide.
+  \item Elle crée le dossier caché \texttt{.git} et prépare un dépôt vide, sans rien valider.
+  \item Elle publie le dossier sur \GitHub.
+  \item Elle supprime les fichiers qui ne sont pas encore suivis.
+\end{choix}
+\begin{reponse}{B}
+\codeinline{git init} crée la structure du dépôt (dossier \texttt{.git}) et rien d'autre : pas de commit, pas de réseau, aucun fichier modifié.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+\codeinline{git status -s} affiche la ligne \verb|MM taskflow.py|. Que signifie-t-elle ?
+\begin{choix}
+  \item Le fichier est en conflit de fusion.
+  \item Le fichier a été indexé, puis modifié à nouveau : il existe une version indexée et une version plus récente dans le répertoire de travail.
+  \item Le fichier est non suivi.
+  \item Le fichier a été supprimé deux fois.
+\end{choix}
+\begin{reponse}{B}
+La première colonne compare l'index au dernier commit, la seconde le répertoire de travail à l'index. Deux \texttt{M} indiquent une modification indexée et une modification supplémentaire non indexée.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+Alice exécute \codeinline{git add taskflow.py}, puis modifie encore le fichier, puis exécute \codeinline{git commit -m "..."}. Qu'y a-t-il dans le commit ?
+\begin{choix}
+  \item La dernière version du fichier, celle du répertoire de travail.
+  \item La version du fichier au moment du \codeinline{git add}.
+  \item Les deux versions.
+  \item Rien : il faut refaire \codeinline{git add}.
+\end{choix}
+\begin{reponse}{B}
+Le commit enregistre le contenu de la zone de préparation. La seconde modification reste dans le répertoire de travail et devra être indexée, puis validée dans un autre commit.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+Quelle commande permet de relire précisément ce qui fera partie du prochain commit ?
+\begin{choix}
+  \item \codeinline{git diff}
+  \item \codeinline{git diff --staged}
+  \item \codeinline{git log -p}
+  \item \codeinline{git commit -a}
+\end{choix}
+\begin{reponse}{B}
+\codeinline{git diff --staged} compare la zone de préparation au dernier commit, donc exactement le contenu du prochain commit. \codeinline{git diff} sans option ne montre que ce qui n'est \emph{pas} encore indexé.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+Lequel de ces messages de commit respecte le mieux les bonnes pratiques de ce chapitre ?
+\begin{choix}
+  \item \og fix \fg
+  \item \og Corrige le numéro décalé dans terminer\_tache \fg
+  \item \og Modifs diverses, ça marche enfin \fg
+  \item \og Mise à jour de taskflow.py (version finale 2) \fg
+\end{choix}
+\begin{reponse}{B}
+Il est court, dit ce qui change et où, et s'écrit à l'impératif. Les autres sont vagues, décrivent le fichier plutôt que le changement, ou parlent de l'auteur.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+Le fichier \texttt{.gitignore} contient \codeinline{*.pyc}, mais le fichier \texttt{cache.pyc} a déjà été validé dans un commit antérieur. Que se passe-t-il ?
+\begin{choix}
+  \item \Git\ supprime automatiquement \texttt{cache.pyc} de l'historique.
+  \item \texttt{cache.pyc} reste suivi : \texttt{.gitignore} n'agit que sur les fichiers non suivis.
+  \item \Git\ refuse désormais de créer des commits.
+  \item \texttt{cache.pyc} est supprimé du disque.
+\end{choix}
+\begin{reponse}{B}
+Ignorer un motif n'a aucun effet sur un fichier déjà suivi. Pour le retirer du suivi, il faut une commande dédiée (chapitre~3).
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+Dans la convention Conventional Commits, que signale le message \verb|feat!: remplace la commande lister| ?
+\begin{choix}
+  \item Une faute de frappe dans le type.
+  \item Une nouvelle fonctionnalité qui introduit un changement cassant la compatibilité (\emph{breaking change}).
+  \item Une correction de bogue.
+  \item Une modification de la documentation uniquement.
+\end{choix}
+\begin{reponse}{B}
+Le type \texttt{feat} désigne une fonctionnalité, et le \verb|!| signale un changement non rétrocompatible, qui correspond à une version majeure dans le versionnement sémantique.
+\end{reponse}
+\end{qcm}
+\end{quiz}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Synthèse}
+
+\begin{resume}
+\begin{itemize}
+  \item \codeinline{git init} crée le dossier \texttt{.git} : la base de données du dépôt. Elle ne crée aucun commit.
+  \item Un fichier est \textbf{non suivi}, \textbf{inchangé}, \textbf{modifié} ou \textbf{indexé} ; \codeinline{git status} (ou \codeinline{git status -s}) le dit.
+  \item \codeinline{git add} copie la version \emph{actuelle} d'un fichier dans la zone de préparation ; \codeinline{git diff} compare le répertoire de travail à l'index, \codeinline{git diff --staged} l'index au dernier commit.
+  \item \codeinline{git commit} enregistre \textbf{la zone de préparation}, pas le répertoire de travail.
+  \item Un commit est un objet immuable : un arbre (l'instantané), un parent, un auteur, un committer, un message ; son identifiant est l'empreinte de ce contenu.
+  \item \codeinline{git log} consulte l'historique ; \texttt{HEAD} désigne le commit courant.
+  \item Un bon message : sujet court et à l'impératif, ligne vide, corps qui explique le pourquoi ; un commit, une idée. Conventional Commits est une convention optionnelle de la communauté.
+  \item \texttt{.gitignore} écarte les fichiers non suivis ; ce n'est pas un outil de sécurité.
+\end{itemize}
+\end{resume}
+
+\textbf{Aide-mémoire des commandes du chapitre.}
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}p{6.6cm}p{7.9cm}@{}}
+\toprule
+\textbf{Commande} & \textbf{Rôle}\\
+\midrule
+\codeinline{git init} & Initialise un dépôt dans le dossier courant.\\
+\codeinline{git status} et \codeinline{git status -s} & Affiche l'état des fichiers (format long ou court).\\
+\codeinline{git add fichier} & Indexe la version actuelle d'un fichier.\\
+\codeinline{git add -p} & Indexe interactivement, bloc par bloc.\\
+\codeinline{git diff} & Modifications non indexées.\\
+\codeinline{git diff --staged} & Modifications indexées (prochain commit).\\
+\codeinline{git diff HEAD} & Toutes les modifications depuis le dernier commit.\\
+\codeinline{git commit -m "message"} & Valide la zone de préparation.\\
+\codeinline{git commit -a} & Indexe les fichiers suivis modifiés, puis valide.\\
+\codeinline{git log --oneline} & Historique condensé.\\
+\codeinline{git log --stat} et \codeinline{git log -p} & Historique avec statistiques ou différences.\\
+\codeinline{git show} & Affiche un commit (par défaut le dernier).\\
+\codeinline{git ls-files} & Liste les fichiers suivis.\\
+\codeinline{git cat-file -p HEAD} & Affiche le contenu brut d'un commit (bas niveau).\\
+\codeinline{git ls-tree HEAD} & Affiche l'arbre d'un commit (bas niveau).\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\begin{biblio}
+  \item \textbf{Pro Git} (S. Chacon, B. Straub), édition française :
+  \href{https://git-scm.com/book/fr/v2/Les-bases-de-Git-D\%C3\%A9marrer-un-d\%C3\%A9p\%C3\%B4t-Git}{2.1 Démarrer un dépôt Git} ;
+  \href{https://git-scm.com/book/fr/v2/Les-bases-de-Git-Enregistrer-des-modifications-dans-le-d\%C3\%A9p\%C3\%B4t}{2.2 Enregistrer des modifications dans le dépôt} ;
+  \href{https://git-scm.com/book/fr/v2/Les-bases-de-Git-Visualiser-l\%E2\%80\%99historique-des-validations}{2.3 Visualiser l'historique des validations} ;
+  \href{https://git-scm.com/book/fr/v2/Git-distribu\%C3\%A9-Contribution-\%C3\%A0-un-projet}{5.2 Contribution à un projet} (règles pour les messages de validation).
+  \item Documentation officielle de Git :
+  \href{https://git-scm.com/docs/git-init}{git-init},
+  \href{https://git-scm.com/docs/git-status}{git-status},
+  \href{https://git-scm.com/docs/git-add}{git-add},
+  \href{https://git-scm.com/docs/git-diff}{git-diff},
+  \href{https://git-scm.com/docs/git-commit}{git-commit},
+  \href{https://git-scm.com/docs/git-log}{git-log},
+  \href{https://git-scm.com/docs/gitignore}{gitignore},
+  \href{https://git-scm.com/docs/git-cat-file}{git-cat-file} et
+  \href{https://git-scm.com/docs/git-ls-tree}{git-ls-tree}.
+  \item \href{https://docs.github.com/fr/pull-requests/committing-changes-to-your-project/creating-and-editing-commits/about-commits}{À propos des commits}, GitHub Docs.
+  \item Convention de la communauté : \href{https://conventionalcommits.org/fr/v1.0.0}{Commits Conventionnels 1.0.0} (spécification, \emph{non} officielle pour Git).
+  \item Convention de la communauté : \href{https://github.com/github/gitignore}{github/gitignore}, collection de modèles de fichiers \texttt{.gitignore}.
+\end{biblio}
+
+\finchapitre
+\end{document}
+t}

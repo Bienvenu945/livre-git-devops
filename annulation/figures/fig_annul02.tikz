@@ -1,0 +1,24 @@
+\begin{tikzpicture}[font=\small]
+% --- Rangée du haut : reset --------------------------------------
+\node[titrepanneau, anchor=west] at (-1.2,4.5) {Avec reset : l'historique est réécrit (le commit C est abandonné)};
+\foreach \i/\lb in {1/A, 2/B, 3/C}{
+  \node[commit, minimum size=8mm] (R\i) at ({(\i-1)*3},2.2) {\lb};
+}
+\draw[lien] (R2) -- (R1);
+\draw[lien] (R3) -- (R2);
+\node[commit, draw=gray, text=gray, dashed, minimum size=8mm] at (6,2.2) {C};
+\node[commande, draw=vertgit, fill=vertgit!15, rounded corners=2pt, inner sep=3pt] (RM) at (3,3.6) {main};
+\draw[lienvert] (RM) -- (R2);
+\node[font=\scriptsize\itshape, text=gray] at (7.9,2.2) {plus atteint depuis main};
+% --- Rangée du bas : revert --------------------------------------
+\node[titrepanneau, anchor=west] at (-1.2,0.2) {Avec revert : l'historique est complété (R annule B)};
+\foreach \i/\l in {1/A, 2/B, 3/C, 4/R}{
+  \node[commit, minimum size=8mm] (V\i) at ({(\i-1)*3},-2.0) {\l};
+}
+\node[commit, minimum size=8mm, draw=vertgit, fill=vertgit!15] at (9,-2.0) {R};
+\draw[lien] (V2) -- (V1);
+\draw[lien] (V3) -- (V2);
+\draw[lien] (V4) -- (V3);
+\node[commande, draw=vertgit, fill=vertgit!15, rounded corners=2pt, inner sep=3pt] (VM) at (9,-0.7) {main};
+\draw[lienvert] (VM) -- (V4);
+\end{tikzpicture}

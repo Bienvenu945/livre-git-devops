@@ -1,0 +1,29 @@
+\begin{tikzpicture}[font=\footnotesize,
+  q/.style={zone, minimum width=3.4cm, minimum height=1.0cm, font=\footnotesize},
+  ok/.style={zonevert, minimum width=3.1cm, minimum height=1.3cm, font=\footnotesize, text width=2.9cm},
+  ko/.style={zone, draw=rougealerte, fill=rougealerte!10, minimum width=3.1cm, minimum height=1.3cm, font=\footnotesize, text width=2.9cm},
+  oui/.style={font=\scriptsize\itshape, fill=white, inner sep=1pt}]
+\node[q, minimum width=4.6cm] (S) at (7.9,10) {\textbf{Que voulez-vous annuler ?}};
+\node[q] (A) at (3.6,8) {Une modification\\pas encore validée};
+\node[q] (B) at (12.2,8) {Un commit\\déjà créé};
+\draw[lien] (S) -- (A);
+\draw[lien] (S) -- (B);
+% --- côté gauche
+\node[q] (Q1) at (3.6,6) {Déjà indexée\\(git add) ?};
+\draw[lien] (A) -- (Q1);
+\node[ok, align=center] (L1) at (1.5,3.6) {\texttt{git restore\\-{}-staged f}\\le fichier est conservé};
+\node[ko, align=center] (L2) at (5.7,3.6) {\texttt{git restore f}\\perte définitive};
+\draw[lien] (Q1) -- node[oui, pos=0.5, left] {oui} (L1);
+\draw[lien] (Q1) -- node[oui, pos=0.5, right] {non} (L2);
+% --- côté droit
+\node[q] (Q2) at (12.2,6) {Le commit est-il\\partagé (publié) ?};
+\draw[lien] (B) -- (Q2);
+\node[ok, align=center] (R1) at (9.5,3.6) {\texttt{git revert}\\ajoute un commit inverse};
+\node[q] (Q3) at (13.6,3.6) {Garder les\\modifications ?};
+\draw[lien] (Q2) -- node[oui, pos=0.5, left] {oui} (R1);
+\draw[lien] (Q2) -- node[oui, pos=0.5, right] {non} (Q3);
+\node[ok, align=center] (R2) at (10.9,0.9) {\texttt{git reset -{}-soft}\\ou \texttt{-{}-mixed}};
+\node[ko, align=center] (R3) at (14.5,0.9) {\texttt{git reset -{}-hard}\\perte du travail non validé};
+\draw[lien] (Q3) -- node[oui, pos=0.5, left] {oui} (R2);
+\draw[lien] (Q3) -- node[oui, pos=0.5, right] {non} (R3);
+\end{tikzpicture}

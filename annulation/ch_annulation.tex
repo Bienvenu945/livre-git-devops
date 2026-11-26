@@ -1,0 +1,1114 @@
+\documentclass[class=report,12pt,crop=false]{standalone}
+\usepackage[screen]{../exo7book}
+
+\begin{document}
+
+%====================================================================
+\chapitre{Annulation et récupération des modifications}
+%====================================================================
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Introduction}
+
+%--------------------------------------------------------
+\subsection{Le problème}
+
+Tout le monde se trompe. On modifie le mauvais fichier, on laisse une instruction de débogage dans le code, on indexe trop de choses,
+on valide trop tôt avec un message inutilisable, ou l'on s'aperçoit trois jours plus tard qu'un commit a introduit un bogue.
+La qualité d'un développeur ne se mesure pas à l'absence d'erreurs, mais à la manière dont il les répare, sans aggraver la situation.
+
+\Git\ fournit pour cela plusieurs outils. Le piège est qu'ils se ressemblent, que leurs noms prêtent à confusion
+(\codeinline{restore}, \codeinline{reset}, \codeinline{revert}) et que certains peuvent détruire du travail de façon définitive.
+Ce chapitre apprend à choisir le bon outil \emph{avant} de taper la commande.
+
+%--------------------------------------------------------
+\subsection{Le contexte professionnel}
+
+Dans une équipe, la question n'est pas seulement « comment annuler ? » mais « \emph{pour qui} ? » : une erreur que vous seul avez vue
+se corrige en silence ; une erreur que vos collègues ont déjà récupérée se corrige d'une autre manière, sans bouleverser leur travail.
+Cette distinction entre annulation \emph{locale} et annulation sur un dépôt \emph{partagé} est au cœur du chapitre,
+et elle conditionne la suite du livre (réécriture de l'historique au chapitre~5, travail collaboratif aux chapitres~6 et~7).
+
+%--------------------------------------------------------
+\subsection{Prérequis et fil conducteur}
+
+\textbf{Prérequis.} Le chapitre~2 : les quatre situations d'un fichier, \codeinline{git add}, \codeinline{git diff}, \codeinline{git commit}, \codeinline{git log},
+et surtout la notion de trois zones (répertoire de travail, zone de préparation, dépôt). Le dépôt \texttt{TaskFlow} doit contenir les cinq commits du chapitre~2.
+
+\textbf{Fil conducteur.} Alice commet des erreurs réalistes sur TaskFlow, puis les répare. À la fin du chapitre, l'historique compte huit commits :
+
+\begin{lstlisting}[style=terminal]
+a4b4ae8 Revert "Ajoute la suppression de tâche"
+480d493 Ajoute la suppression de tâche
+a65af5d Documente l'utilisation dans le README
+3defa7e Termine la première tâche dans l'exemple d'exécution
+a00d09e Ajoute la fonction terminer_tache
+9586678 Ignore les fichiers générés par Python
+b726b4a Ajoute la création et l'affichage des tâches
+f3a6fd4 Initialise le projet TaskFlow avec un README
+\end{lstlisting}
+
+Comme au chapitre~2, les empreintes sont celles d'une exécution réelle : \textbf{les vôtres seront différentes}. Notez que la fonction \texttt{supprimer\_tache}
+est volontairement introduite avec un bogue, puis annulée : nous la réécrirons correctement, sur une branche, au chapitre~4.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Objectifs pédagogiques}
+
+\begin{objectifs}
+À la fin de ce chapitre, vous saurez :
+\begin{enumerate}
+  \item \textbf{identifier} où se trouve une modification (répertoire de travail, zone de préparation, commit local, commit partagé) et en déduire l'outil d'annulation adapté ;
+  \item \textbf{annuler} des changements non validés avec \codeinline{git restore}, et \textbf{retirer} un fichier de la zone de préparation ;
+  \item \textbf{distinguer} les trois modes de \codeinline{git reset} (\codeinline{--soft}, \codeinline{--mixed}, \codeinline{--hard}) et savoir ce que chacun modifie ;
+  \item \textbf{annuler} un commit sans réécrire l'historique avec \codeinline{git revert} ;
+  \item \textbf{évaluer} le risque de perte de données de chaque commande et \textbf{retrouver} un travail validé grâce au \emph{reflog}.
+\end{enumerate}
+\end{objectifs}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Cours théorique}
+
+%--------------------------------------------------------
+\subsection{Où se trouve la modification ?}
+
+Au chapitre~2, nous avons distingué quatre situations pour un fichier. Pour annuler, il faut y ajouter les commits :
+une modification peut se trouver dans le répertoire de travail, dans la zone de préparation, dans un commit que vous seul possédez,
+ou dans un commit que d'autres personnes ont déjà récupéré. \emph{L'outil dépend de cet emplacement.}
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}p{3.6cm}p{3.7cm}p{3.8cm}p{3.3cm}@{}}
+\toprule
+\textbf{Où est la modification ?} & \textbf{Exemple} & \textbf{Outil} & \textbf{Récupérable ?}\\
+\midrule
+Fichier modifié, non indexé & Un affichage de débogage oublié. & \codeinline{git restore f} & \textbf{Non} : perte définitive.\\
+Fichier indexé & Un \codeinline{git add .} trop large. & \codeinline{git restore --staged f} & Oui : le fichier n'est pas touché.\\
+Fichier non suivi & Un brouillon à supprimer. & \codeinline{git clean} & \textbf{Non} : perte définitive.\\
+Commit local, jamais partagé & Un message raté ou un commit prématuré. & \codeinline{git reset} & Oui par le \emph{reflog}, sauf pour le travail non validé.\\
+Commit déjà partagé & Un bogue déjà récupéré par l'équipe. & \codeinline{git revert} & Oui : l'historique est conservé.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{important}
+\textbf{La règle d'or.} Tout ce qui a été \emph{validé} dans \Git\ peut presque toujours être retrouvé.
+Tout ce qui n'a \emph{jamais été validé} peut être perdu définitivement : \Git\ ne conserve rien de ce qui n'a pas été enregistré dans un commit.
+C'est la raison de la bonne pratique « valider souvent » du chapitre~2.
+\end{important}
+
+%--------------------------------------------------------
+\subsection{Abandonner des modifications : git restore}
+
+\begin{definition}[git restore]
+La commande \codeinline{git restore} \emph{restaure} des fichiers à partir d'une source : elle remplace le contenu d'un fichier, dans le répertoire de travail
+ou dans la zone de préparation, par le contenu qu'il a dans une autre zone ou dans un commit. Elle est disponible depuis \Git\ 2.23.
+\end{definition}
+
+\textbf{Syntaxe générale.} \codeinline{git restore [options] chemin}. Deux options pilotent le comportement :
+\codeinline{--source=commit} choisit \emph{d'où} on copie, \codeinline{--staged} et \codeinline{--worktree} choisissent \emph{où} on copie.
+Voici les cas utiles (la figure~\ref{fig:annul-restore} les résume) :
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}p{6.3cm}p{8.1cm}@{}}
+\toprule
+\textbf{Commande} & \textbf{Effet}\\
+\midrule
+\codeinline{git restore fichier} & Remplace le fichier du \emph{répertoire de travail} par sa version de la \emph{zone de préparation}. Les modifications non indexées sont \textbf{perdues}.\\
+\codeinline{git restore --staged fichier} & Remplace la version de la \emph{zone de préparation} par celle du dernier commit. Le fichier du répertoire de travail n'est \emph{pas} touché.\\
+\verb|git restore --source=HEAD~1 fichier| & Remplace le fichier du répertoire de travail par sa version de l'avant-dernier commit.\\
+\codeinline{git restore -S -W --source=HEAD fichier} & Restaure à la fois la zone de préparation et le répertoire de travail (forme courte de \codeinline{--staged --worktree}).\\
+\codeinline{git restore -p fichier} & Mode interactif : propose les modifications bloc par bloc, pour n'en abandonner qu'une partie.\\
+\codeinline{git restore .} & Restaure tous les fichiers sous le dossier courant : à manier avec une extrême prudence.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\figurelegende{fig_annul01}{Ce que fait git restore : il copie le contenu d'une zone vers une autre, vers la gauche de la figure~2.1 du chapitre~2.}{fig:annul-restore}
+
+Deux comportements méritent d'être connus.
+\begin{itemize}
+  \item La source par défaut dépend de la destination : sans option, c'est la zone de préparation ; avec \codeinline{--staged} seul, c'est le dernier commit.
+  Conséquence : \codeinline{git restore fichier} n'a \emph{aucun effet visible} sur un fichier déjà indexé, puisque le répertoire de travail est identique à la zone de préparation.
+  \item Si un fichier suivi n'existe pas dans la source, il est supprimé du répertoire de travail pour s'y conformer. À l'inverse, un fichier supprimé par erreur est recréé.
+\end{itemize}
+
+\textbf{Ce que la commande ne fait pas.} Elle ne touche ni à l'historique ni aux commits, et elle ne s'applique pas aux fichiers \emph{non suivis}
+(\Git\ répond que le chemin « ne correspond à aucun fichier connu »).
+
+\begin{attention}
+\textbf{\codeinline{git restore fichier} est irréversible.} Les modifications abandonnées n'ont jamais été enregistrées : \Git\ ne peut pas les restituer.
+Avant de l'utiliser, vérifiez ce que vous allez perdre avec \codeinline{git diff fichier}.
+\end{attention}
+
+\textbf{Les syntaxes plus anciennes.} Avant \Git\ 2.23, on utilisait d'autres commandes, que vous rencontrerez encore dans de nombreux tutoriels.
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{6.4cm}p{6.4cm}@{}}
+\toprule
+\textbf{Ancienne syntaxe} & \textbf{Syntaxe actuelle}\\
+\midrule
+\codeinline{git checkout -- fichier} & \codeinline{git restore fichier}\\
+\codeinline{git reset HEAD fichier} & \codeinline{git restore --staged fichier}\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Elles fonctionnent toujours, mais leur double usage (\codeinline{checkout} sert aussi à changer de branche, \codeinline{reset} à déplacer une branche)
+est une source de confusion : \codeinline{git restore} a été introduite pour séparer clairement ces rôles.
+Le livre \emph{Pro Git} précise que les messages de \codeinline{git status} suggèrent \codeinline{git restore} depuis la version 2.25.
+
+%--------------------------------------------------------
+\subsection{Retirer des fichiers de la zone de préparation}
+
+Une erreur très fréquente : lancer \codeinline{git add .} et indexer des fichiers qui n'ont rien à faire dans le prochain commit.
+La sortie de \codeinline{git status} indique elle-même le remède :
+
+\begin{lstlisting}[style=terminal]
+$ git status
+On branch main
+Changes to be committed:
+  (use "git restore --staged <file>..." to unstage)
+	modified:   README.md
+	modified:   taskflow.py
+\end{lstlisting}
+
+La commande \codeinline{git restore --staged fichier} \emph{désindexe} le fichier : elle le retire de la zone de préparation, mais \textbf{le contenu du fichier
+dans le répertoire de travail reste intact}. C'est une opération sans danger : on revient à l'état « modifié, non indexé ».
+Elle est équivalente à \codeinline{git reset fichier} (la forme « avec chemin » de \codeinline{git reset}, section~\ref{sec:reset}),
+qui est exactement l'opposé de \codeinline{git add fichier}.
+
+%--------------------------------------------------------
+\subsection{Supprimer des fichiers non suivis : git clean}
+
+\codeinline{git restore} ne sait rien faire d'un fichier non suivi : celui-ci n'existe dans aucune zone de \Git. Pour s'en débarrasser, on utilise \codeinline{git clean}.
+Comme cette commande \emph{supprime des fichiers du disque}, \Git\ la verrouille par défaut :
+
+\begin{lstlisting}[style=terminal]
+$ git clean
+fatal: clean.requireForce defaults to true and neither -i, -n, nor -f given; refusing to clean
+\end{lstlisting}
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{3.4cm}p{11.0cm}@{}}
+\toprule
+\textbf{Option} & \textbf{Effet}\\
+\midrule
+\codeinline{-n} & \emph{Dry run} : affiche ce qui serait supprimé, sans rien supprimer. À utiliser \textbf{systématiquement en premier}.\\
+\codeinline{-f} & Supprime réellement les fichiers non suivis (et non ignorés).\\
+\codeinline{-d} & Inclut aussi les dossiers non suivis.\\
+\codeinline{-i} & Mode interactif : on choisit ce qu'on supprime.\\
+\codeinline{-x} & Supprime \emph{aussi} les fichiers ignorés par \texttt{.gitignore} : dangereux (un fichier de configuration local ou un secret ignoré disparaîtrait).\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{attention}
+\textbf{\codeinline{git clean -f} est irréversible.} Les fichiers supprimés n'étaient pas suivis : aucun commit ne les contenait.
+Exécutez toujours \codeinline{git clean -n} d'abord et relisez la liste.
+\end{attention}
+
+%--------------------------------------------------------
+\subsection{Déplacer la branche : git reset}\label{sec:reset}
+
+\codeinline{git reset} est la commande la plus mal comprise de \Git, parce qu'elle fait \emph{deux choses différentes} selon la façon dont on l'appelle.
+
+\begin{definition}[git reset]
+\begin{itemize}
+  \item \textbf{Avec un chemin} (\codeinline{git reset fichier}) : elle met à jour la \emph{zone de préparation} pour ce fichier. C'est l'opposé de \codeinline{git add} ; elle ne déplace aucune branche.
+  \item \textbf{Avec un commit} (\codeinline{git reset commit}) : elle \emph{déplace la branche courante} (et \texttt{HEAD}) vers ce commit, puis, selon le mode, met à jour la zone de préparation et le répertoire de travail.
+\end{itemize}
+\end{definition}
+
+Nous étudions ici la seconde forme, qui permet d'annuler des commits. Pour la comprendre, pensons aux trois zones du chapitre~1.
+\codeinline{git reset commit} exécute jusqu'à trois étapes, et le mode choisit où s'arrêter :
+
+\begin{enumerate}
+  \item \textbf{Déplacer la branche} vers le commit indiqué. C'est l'étape commune à tous les modes. Les commits qui suivaient cessent d'être atteignables depuis la branche.
+  \item \textbf{Mettre à jour la zone de préparation} pour qu'elle corresponde à ce commit (modes \codeinline{--mixed} et \codeinline{--hard}).
+  \item \textbf{Mettre à jour le répertoire de travail} pour qu'il corresponde à ce commit (mode \codeinline{--hard} seulement).
+\end{enumerate}
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{2.5cm}p{2.9cm}p{2.9cm}p{3.1cm}p{2.5cm}@{}}
+\toprule
+\textbf{Mode} & \textbf{Branche et \texttt{HEAD}} & \textbf{Zone de préparation} & \textbf{Répertoire de travail} & \textbf{Danger}\\
+\midrule
+\codeinline{--soft} & déplacés & \emph{inchangée} & \emph{inchangé} & faible\\
+\codeinline{--mixed} (défaut) & déplacés & remise à zéro & \emph{inchangé} & faible\\
+\codeinline{--hard} & déplacés & remise à zéro & remis à zéro & \textbf{élevé}\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Syntaxe.} \codeinline{git reset [--soft|--mixed|--hard] commit}. Le commit peut être une empreinte ou une expression comme
+\verb|HEAD~1| (le parent du commit courant) ou \verb|HEAD~3| (trois commits en arrière). Sans mode, c'est \codeinline{--mixed}.
+
+\begin{itemize}
+  \item \codeinline{--soft} : « défaire le commit, garder tout ». Les modifications du commit abandonné restent \emph{indexées}, prêtes à être revalidées : idéal pour corriger un message ou regrouper des commits.
+  \item \codeinline{--mixed} : « défaire le commit et l'indexation, garder les fichiers ». Les modifications sont dans le répertoire de travail, \emph{non indexées} : idéal pour retravailler un commit en le redécoupant.
+  \item \codeinline{--hard} : « tout remettre comme à ce commit ». Les modifications des commits abandonnés \emph{et} tout travail non validé des fichiers suivis disparaissent du répertoire de travail.
+\end{itemize}
+
+\textbf{Ce que \codeinline{git reset} ne fait pas.} Il n'efface pas les commits abandonnés de la base de données : ils restent stockés quelque temps et sont retrouvables
+(section~\ref{sec:reflog}). Il ne supprime pas non plus les fichiers non suivis. Enfin, \Git\ garde dans \verb|ORIG_HEAD| l'ancienne position de la branche
+juste avant un \codeinline{reset}, ce qui permet de revenir en arrière aussitôt.
+
+\textbf{Réécriture de l'historique.} Déplacer une branche vers l'arrière \emph{réécrit l'historique} : les commits abandonnés disparaissent de la branche.
+C'est sans conséquence tant que personne d'autre ne les possède (section~\ref{sec:local-partage}).
+
+%--------------------------------------------------------
+\subsection{Annuler sans réécrire : git revert}
+
+\begin{definition}[git revert]
+\codeinline{git revert commit} crée un \emph{nouveau} commit qui applique les modifications \emph{inverses} de celles du commit indiqué.
+L'historique n'est pas réécrit : il est complété.
+\end{definition}
+
+\textbf{Syntaxe.}
+\begin{itemize}
+  \item \codeinline{git revert commit} : crée le commit inverse et ouvre l'éditeur pour le message ;
+  \item \codeinline{git revert --no-edit commit} : conserve le message proposé par \Git\ (\texttt{Revert "..."}) sans ouvrir l'éditeur ;
+  \item \codeinline{git revert -n commit} (ou \codeinline{--no-commit}) : prépare l'inverse dans la zone de préparation sans créer de commit ;
+  \item \codeinline{git revert -m 1 commit} : nécessaire pour inverser une \emph{fusion} (chapitre~4).
+\end{itemize}
+
+\textbf{Ce que fait la commande.} Elle calcule la différence introduite par le commit cible, l'applique à l'envers sur l'état courant, et enregistre le résultat
+dans un nouveau commit dont le message cite l'original (\texttt{This reverts commit} suivi de son empreinte). Le commit annulé \emph{reste dans l'historique}.
+On peut annuler n'importe quel commit, pas seulement le dernier : les commits intermédiaires sont conservés (démonstration~3).
+
+\textbf{Ce qu'elle ne fait pas.} Elle ne supprime rien ; et elle peut échouer. Si le commit cible a modifié des lignes qui ont changé depuis, l'inversion
+provoque un \emph{conflit} à résoudre à la main (chapitre~4). Si le fichier à inverser contient des modifications locales non validées, \Git\ refuse (section pièges).
+Annuler un commit de revert le \emph{rétablit} : \Git\ nomme alors le nouveau commit \texttt{Reapply "..."}.
+
+La figure~\ref{fig:annul-reset-revert} oppose les deux logiques : \codeinline{reset} fait \emph{reculer} la branche, \codeinline{revert} la fait \emph{avancer}.
+
+\figurelegende{fig_annul02}{Reset et revert sur un même historique. Reset déplace la branche et abandonne le commit C ; revert ajoute le commit R qui annule B.}{fig:annul-reset-revert}
+
+%--------------------------------------------------------
+\subsection{Comparaison détaillée : restore, reset, revert}
+
+\begin{center}
+\scriptsize
+\begin{tabular}{@{}p{2.6cm}p{3.6cm}p{3.8cm}p{4.2cm}@{}}
+\toprule
+ & \textbf{git restore} & \textbf{git reset} & \textbf{git revert}\\
+\midrule
+Cible & des \emph{fichiers} & une \emph{branche} (ou, avec chemin, l'index) & un \emph{commit}\\
+Répertoire de travail & modifié (par défaut) & modifié seulement avec \codeinline{--hard} & modifié (nouvel état)\\
+Zone de préparation & modifiée avec \codeinline{--staged} & modifiée avec \codeinline{--mixed} et \codeinline{--hard} & modifiée, puis validée\\
+Historique & \textbf{jamais touché} & \textbf{réécrit} (la branche recule) & \textbf{complété} (un commit ajouté)\\
+Sûr sur un dépôt partagé ? & oui (purement local) & \textbf{non} si les commits sont publiés & \textbf{oui}\\
+Risque de perte & \textbf{élevé} : travail non validé & élevé avec \codeinline{--hard} ; sinon faible & très faible\\
+Récupérable ? & non & les commits : oui (reflog) ; le travail non validé : non & oui\\
+Disponible depuis & \Git\ 2.23 & ancienne & ancienne\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{remarque*}
+Il existe une quatrième commande, \codeinline{git commit --amend}, qui remplace le \emph{dernier} commit (nouveau message ou ajout d'un oubli).
+Comme \codeinline{reset}, elle réécrit l'historique : elle sera étudiée au chapitre~5.
+\end{remarque*}
+
+%--------------------------------------------------------
+\subsection{Annulation locale et annulation sur un dépôt partagé}\label{sec:local-partage}
+
+L'empreinte d'un commit dépend de son contenu \emph{et de son parent} (chapitre~2). Réécrire un commit, c'est donc en créer un autre, avec une autre empreinte.
+Tant que personne d'autre ne possède l'ancien commit, c'est sans conséquence : il suffit d'oublier qu'il a existé.
+
+Mais dès qu'un commit a été récupéré par un autre dépôt (un collègue, un serveur comme \GitHub, une machine d'intégration continue), la situation change.
+Si vous le remplacez par un autre, vos collègues possèdent \emph{encore l'ancien} : leur historique et le vôtre ont divergé, et leurs prochaines synchronisations produiront des conflits
+et des commits en double. Nous détaillerons ces mécanismes aux chapitres~5 et~6.
+
+\begin{important}
+\textbf{Règle de décision.} Un commit est « partagé » dès qu'il existe ailleurs que dans votre dépôt.
+\begin{itemize}
+  \item \textbf{Commit non partagé} : vous pouvez le défaire avec \codeinline{reset} (ou le remplacer avec \codeinline{commit --amend}).
+  \item \textbf{Commit partagé} : ne le réécrivez pas ; annulez-le avec \codeinline{revert}, qui ne fait qu'ajouter un commit.
+\end{itemize}
+\end{important}
+
+Dans le cadre de ce chapitre, nous n'avons pas encore de dépôt distant : nous \emph{simulons} la situation en décidant qu'un commit est « déjà publié ».
+L'important est de prendre le réflexe de se poser la question avant d'agir.
+
+%--------------------------------------------------------
+\subsection{Risques de perte de données et filet de sécurité}\label{sec:reflog}
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{5.5cm}p{9.0cm}@{}}
+\toprule
+\textbf{Commande} & \textbf{Perte de données ?}\\
+\midrule
+\codeinline{git restore --staged f} & Non : le fichier du répertoire de travail est conservé.\\
+\codeinline{git reset --soft} et \codeinline{--mixed} & Non : les modifications sont conservées (indexées ou non).\\
+\codeinline{git revert} & Non : un commit est ajouté.\\
+\codeinline{git restore f} & \textbf{Oui, définitive} pour les modifications non validées.\\
+\codeinline{git clean -f} & \textbf{Oui, définitive} pour les fichiers non suivis.\\
+\codeinline{git reset --hard} & \textbf{Oui} pour le travail non validé ; les commits abandonnés restent récupérables.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Le reflog.} \Git\ tient un journal local de tous les endroits où \texttt{HEAD} est passé : le \defi{reflog} (\emph{reference log}).
+Il est consultable avec \codeinline{git reflog}. Chaque entrée porte une position relative (\verb|HEAD@{0}|, \verb|HEAD@{1}|, \dots), l'empreinte abrégée et l'opération qui a déplacé \texttt{HEAD}.
+Il permet de retrouver un commit « perdu » par un \codeinline{reset} :
+
+\begin{lstlisting}[style=terminal]
+$ git reset --hard HEAD~1
+HEAD is now at 624d87e Ajoute la ligne 2
+$ git reflog
+624d87e HEAD@{0}: reset: moving to HEAD~1
+ef4e178 HEAD@{1}: commit: Ajoute la ligne 3
+624d87e HEAD@{2}: commit: Ajoute la ligne 2
+9843ba7 HEAD@{3}: commit (initial): Ajoute la ligne 1
+$ git reset --hard ORIG_HEAD
+HEAD is now at ef4e178 Ajoute la ligne 3
+\end{lstlisting}
+
+Le reflog est \emph{local} (il n'est pas partagé), il ne contient que ce qui a été \emph{validé}, et ses entrées expirent au bout de plusieurs semaines
+(des valeurs par défaut de l'ordre de 30 à 90 jours). Le chapitre~12 le détaille et montre comment récupérer une branche supprimée.
+
+\textbf{Bonnes pratiques avant une commande destructrice.}
+\begin{enumerate}
+  \item exécuter \codeinline{git status} puis \codeinline{git diff} : savoir précisément ce qui sera perdu ;
+  \item \emph{valider d'abord} ce qui mérite d'être conservé, même provisoirement : un commit se récupère, un fichier modifié non validé non ;
+  \item pour \codeinline{git clean}, toujours passer par \codeinline{-n} ;
+  \item préférer \codeinline{--soft} ou \codeinline{--mixed} à \codeinline{--hard} chaque fois que l'on n'est pas \emph{certain} de vouloir tout perdre.
+\end{enumerate}
+\Git\ propose aussi la commande \codeinline{git stash}, qui met de côté des modifications non validées pour les retrouver plus tard ; elle ne fait pas partie du plan de ce livre,
+mais elle est présentée dans \emph{Pro Git}.
+
+%--------------------------------------------------------
+\subsection{Choisir la bonne méthode}
+
+La figure~\ref{fig:annul-choix} résume la démarche. Deux questions suffisent : \emph{la modification est-elle déjà validée ?} puis, si oui,
+\emph{le commit est-il partagé ?}
+
+\figurelegende{fig_annul03}{Arbre de décision : quelle commande d'annulation choisir ? (les cases rouges signalent un risque de perte de données.)}{fig:annul-choix}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Démonstrations}
+
+Les démonstrations utilisent des dépôts jetables dans \texttt{/tmp}, pour ne pas toucher à TaskFlow. Elles sont à lire puis à rejouer.
+
+%--------------------------------------------------------
+\subsection{Démonstration 1 : restore et clean}
+
+\textbf{Contexte.} Un dépôt contient deux commits qui modifient \texttt{notes.txt} (\og version 1 \fg{} puis \og version 2 \fg). Nous provoquons et réparons trois situations.
+
+\begin{lstlisting}[style=terminal]
+$ cd /tmp/essai-annulation
+$ git log --oneline
+8c2ddc2 Met a jour notes.txt
+bb9dfe0 Ajoute notes.txt
+\end{lstlisting}
+
+\textbf{A. Abandonner une modification non indexée.}
+
+\begin{lstlisting}[style=terminal]
+$ printf 'version 3 (brouillon)\n' > notes.txt
+$ git status -s
+ M notes.txt
+$ git diff
+diff --git a/notes.txt b/notes.txt
+index 1f7a7a4..846bf64 100644
+--- a/notes.txt
++++ b/notes.txt
+@@ -1 +1 @@
+-version 2
++version 3 (brouillon)
+$ git restore notes.txt
+$ git status -s
+$ cat notes.txt
+version 2
+\end{lstlisting}
+
+\textbf{B. Désindexer, puis abandonner.}
+
+\begin{lstlisting}[style=terminal]
+$ printf 'version 3 (brouillon)\n' > notes.txt
+$ git add notes.txt
+$ git status -s
+M  notes.txt
+$ git restore --staged notes.txt
+$ git status -s
+ M notes.txt
+$ cat notes.txt
+version 3 (brouillon)
+\end{lstlisting}
+
+\textbf{C. Récupérer une ancienne version d'un fichier.}
+
+\begin{lstlisting}[style=terminal]
+$ git restore notes.txt
+$ git restore --source=HEAD~1 notes.txt
+$ cat notes.txt
+version 1
+$ git status -s
+ M notes.txt
+$ git restore notes.txt
+$ cat notes.txt
+version 2
+\end{lstlisting}
+
+\textbf{D. Un fichier non suivi.}
+
+\begin{lstlisting}[style=terminal]
+$ printf 'idee a garder ?\n' > brouillon.txt
+$ git status -s
+?? brouillon.txt
+$ git restore brouillon.txt
+error: pathspec 'brouillon.txt' did not match any file(s) known to git
+$ git clean -n
+Would remove brouillon.txt
+$ git clean -f
+Removing brouillon.txt
+\end{lstlisting}
+
+\textbf{Interprétation.} En A, \codeinline{git restore} a ramené le fichier à la version de la zone de préparation (identique au dernier commit) : la ligne \og brouillon \fg{} a disparu sans laisser de trace.
+En B, \codeinline{git restore --staged} n'a touché qu'à la zone de préparation : le fichier du répertoire de travail contenait toujours la version~3 (l'état est passé de \verb|M | à \verb| M|).
+En C, la source \verb|HEAD~1| a fourni l'ancienne version, qui apparaît ensuite comme une modification non indexée par rapport au dernier commit.
+En D, \codeinline{git restore} refuse de traiter un fichier que \Git\ ne connaît pas ; \codeinline{git clean -n} montre ce qui serait supprimé, et \codeinline{-f} supprime pour de bon.
+
+\textbf{Vérification.} Après chaque étape, \codeinline{git status -s} est vide et \codeinline{ls} ne liste plus que \texttt{notes.txt}.
+
+%--------------------------------------------------------
+\subsection{Démonstration 2 : les trois modes de reset, le reflog et le danger}
+
+\textbf{Contexte.} Un dépôt contient trois commits, qui ajoutent chacun une ligne à \texttt{fichier.txt}. Nous partons du même état pour tester chaque mode.
+
+\begin{lstlisting}[style=terminal]
+$ git log --oneline
+ef4e178 Ajoute la ligne 3
+624d87e Ajoute la ligne 2
+9843ba7 Ajoute la ligne 1
+$ git status -s
+$ cat fichier.txt
+ligne 1
+ligne 2
+ligne 3
+\end{lstlisting}
+
+\textbf{A. \codeinline{--soft} : le commit disparaît, les modifications restent indexées.}
+
+\begin{lstlisting}[style=terminal]
+$ git reset --soft HEAD~1
+$ git log --oneline
+624d87e Ajoute la ligne 2
+9843ba7 Ajoute la ligne 1
+$ git status -s
+M  fichier.txt
+$ cat fichier.txt
+ligne 1
+ligne 2
+ligne 3
+\end{lstlisting}
+
+On revient à l'état de départ avec \codeinline{git reset --hard ef4e178} (c'est sans risque : il n'y a aucune modification non validée).
+
+\textbf{B. \codeinline{--mixed} : le commit disparaît, les modifications ne sont plus indexées.}
+
+\begin{lstlisting}[style=terminal]
+$ git reset HEAD~1
+Unstaged changes after reset:
+M	fichier.txt
+$ git status -s
+ M fichier.txt
+$ cat fichier.txt
+ligne 1
+ligne 2
+ligne 3
+\end{lstlisting}
+
+On revient au départ de la même façon.
+
+\textbf{C. \codeinline{--hard} : le commit disparaît avec ses modifications.}
+
+\begin{lstlisting}[style=terminal]
+$ git reset --hard HEAD~1
+HEAD is now at 624d87e Ajoute la ligne 2
+$ git status -s
+$ cat fichier.txt
+ligne 1
+ligne 2
+\end{lstlisting}
+
+\textbf{D. Retrouver le commit grâce au reflog.} Dans un dépôt neuf avec la même histoire, après un seul \codeinline{git reset --hard HEAD~1} :
+
+\begin{lstlisting}[style=terminal]
+$ git reflog
+624d87e HEAD@{0}: reset: moving to HEAD~1
+ef4e178 HEAD@{1}: commit: Ajoute la ligne 3
+624d87e HEAD@{2}: commit: Ajoute la ligne 2
+9843ba7 HEAD@{3}: commit (initial): Ajoute la ligne 1
+$ git reset --hard ORIG_HEAD
+HEAD is now at ef4e178 Ajoute la ligne 3
+$ git log --oneline
+ef4e178 Ajoute la ligne 3
+624d87e Ajoute la ligne 2
+9843ba7 Ajoute la ligne 1
+\end{lstlisting}
+
+Le commit \og Ajoute la ligne 3 \fg{} n'avait pas disparu de la base de données : le reflog le référençait, et \verb|ORIG_HEAD| aussi.
+
+\textbf{E. Le danger : le travail non validé.}
+
+\begin{lstlisting}[style=terminal]
+$ printf 'ligne 4 (pas encore validee)\n' >> fichier.txt
+$ git status -s
+ M fichier.txt
+$ git reset --hard
+HEAD is now at ef4e178 Ajoute la ligne 3
+$ git status -s
+$ cat fichier.txt
+ligne 1
+ligne 2
+ligne 3
+$ git reflog -2
+ef4e178 HEAD@{0}: reset: moving to HEAD
+ef4e178 HEAD@{1}: reset: moving to ORIG_HEAD
+\end{lstlisting}
+
+La quatrième ligne a disparu, et \emph{aucune entrée du reflog} ne la mentionne : elle n'a jamais été validée.
+
+\textbf{F. Deux garde-fous.}
+
+\begin{lstlisting}[style=terminal]
+$ git reset --hard fichier.txt
+fatal: Cannot do hard reset with paths.
+$ printf 'x\n' >> fichier.txt
+$ git add fichier.txt
+$ git reset fichier.txt
+Unstaged changes after reset:
+M	fichier.txt
+\end{lstlisting}
+
+\Git\ refuse la combinaison \codeinline{--hard} avec un chemin, et \codeinline{git reset fichier} désindexe le fichier (c'est l'équivalent de \codeinline{git restore --staged}).
+
+\textbf{Interprétation.} Les trois modes ont reculé la branche de la même façon ; seule la suite diffère : \codeinline{--soft} a laissé la zone de préparation et le répertoire de travail comme avant, \codeinline{--mixed} a vidé la zone de préparation, \codeinline{--hard} a tout réaligné.
+Les commits abandonnés restent récupérables ; le travail non validé ne l'est pas.
+
+%--------------------------------------------------------
+\subsection{Démonstration 3 : revert d'un commit du milieu}
+
+\textbf{Contexte.} Un dépôt contient trois commits qui ajoutent chacun un fichier : \texttt{a.txt}, \texttt{b.txt} (le fichier erroné) puis \texttt{c.txt}. Nous voulons annuler le \emph{deuxième} commit sans toucher au troisième.
+
+\begin{lstlisting}[style=terminal]
+$ git log --oneline
+c72b483 Ajoute c.txt
+9a8da79 Ajoute b.txt
+6e53fd0 Ajoute a.txt
+$ ls
+a.txt  b.txt  c.txt
+$ git revert --no-edit 9a8da79
+[main 704ca9e] Revert "Ajoute b.txt"
+ Date: Mon Nov 16 16:30:00 2026 +0100
+ 1 file changed, 1 deletion(-)
+ delete mode 100644 b.txt
+$ git log --oneline
+704ca9e Revert "Ajoute b.txt"
+c72b483 Ajoute c.txt
+9a8da79 Ajoute b.txt
+6e53fd0 Ajoute a.txt
+$ ls
+a.txt  c.txt
+\end{lstlisting}
+
+\textbf{Interprétation.} Un quatrième commit est apparu ; \texttt{b.txt} a disparu du répertoire de travail, mais \texttt{c.txt}, validé après lui, est intact. L'historique contient toujours le commit fautif, ce qui est voulu : il reste consultable.
+Voici le message complet généré par \Git :
+
+\begin{lstlisting}[style=terminal]
+$ git log -1
+commit 704ca9e38b2bd3d637e98ab5df15b7b0a75229a3
+Author: Alice Martin <alice.martin@example.com>
+Date:   Mon Nov 16 16:30:00 2026 +0100
+
+    Revert "Ajoute b.txt"
+    
+    This reverts commit 9a8da7960d4758bcc9dcda7f3d2f6585b3551685.
+\end{lstlisting}
+
+\textbf{Vérification.} \codeinline{git status -s} est vide. Annuler le commit de revert (\codeinline{git revert --no-edit HEAD}) recréerait \texttt{b.txt} avec le message \texttt{Reapply "Ajoute b.txt"}.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Travaux pratiques}
+
+%--------------------------------------------------------
+\subsection{TP 1 : réparer ses erreurs avant le commit}
+
+\begin{tp}[Réparer ses erreurs avant le commit]~
+
+\tpsec{Objectif}
+Sur TaskFlow, abandonner une modification, corriger un \codeinline{git add .} trop large, puis valider uniquement ce qui doit l'être.
+
+\tpsec{Environnement et prérequis}
+Le dépôt \texttt{\home/dev/taskflow} contient les cinq commits du chapitre~2 et un répertoire de travail propre
+(vérifiez avec \codeinline{git status} et \codeinline{git log --oneline}).
+
+\tpsec{Fichiers nécessaires}
+Les fichiers \texttt{README.md} et \texttt{taskflow.py} de TaskFlow. Vous allez y faire des modifications temporaires.
+
+\tpsec{Étapes}
+\begin{enumerate}
+  \item Ajoutez à la fin de \texttt{README.md} une ligne de brouillon (précédée d'une ligne vide) : \texttt{Brouillon à effacer}. Observez avec \codeinline{git status -s} et \codeinline{git diff}.
+  \item Abandonnez ce brouillon avec \codeinline{git restore README.md}, puis vérifiez avec \codeinline{git status} et \codeinline{cat README.md}.
+  \item Faites maintenant \emph{deux} modifications :
+        \begin{itemize}
+          \item dans \texttt{README.md}, ajoutez à la fin une section d'utilisation (voir la correction) : c'est la modification voulue ;
+          \item dans \texttt{taskflow.py}, ajoutez, dans le bloc \texttt{if}, après la ligne \texttt{lister\_taches()}, un affichage de débogage :
+                \texttt{\ \ \ \ print("DEBUG", taches)}.
+        \end{itemize}
+  \item Par réflexe, indexez tout : \codeinline{git add .}, puis lancez \codeinline{git status}.
+  \item Corrigez l'erreur : retirez \texttt{taskflow.py} de la zone de préparation avec \codeinline{git restore --staged taskflow.py}, puis lancez \codeinline{git status} et \codeinline{git diff --staged}.
+  \item Validez uniquement le README, avec le message \og Documente l'utilisation dans le README \fg.
+  \item Abandonnez l'affichage de débogage : \codeinline{git diff} (pour voir ce que vous allez perdre), puis \codeinline{git restore taskflow.py}.
+  \item Vérifiez : \codeinline{python3 taskflow.py}, \codeinline{git status} et \codeinline{git log --oneline}.
+\end{enumerate}
+
+\tpsec{Résultats attendus}
+\begin{raggedright}
+\begin{itemize}
+  \item étape~2 : \codeinline{git status -s} ne répond rien ; \texttt{README.md} est revenu à son contenu initial ;
+  \item étape~4 : les deux fichiers sont sous \texttt{Changes to be committed} ;
+  \item étape~5 : \texttt{README.md} reste sous \texttt{Changes to be committed}, \texttt{taskflow.py} passe sous \texttt{Changes not staged for commit} ; \codeinline{git diff --staged} ne montre que le README ;
+  \item étape~6 : \texttt{1 file changed, 4 insertions(+)} ;
+  \item étape~7 : \texttt{taskflow.py} est restauré, \texttt{python3 taskflow.py} n'affiche plus \texttt{DEBUG}.
+\end{itemize}
+\end{raggedright}
+
+\tpsec{Vérifications à effectuer}
+\codeinline{git status} indique \texttt{nothing to commit, working tree clean} et \codeinline{git log --oneline} affiche \emph{six} commits, le plus récent étant \og Documente l'utilisation dans le README \fg.
+
+\tpsec{Erreurs possibles et résolution}
+\begin{raggedright}
+\begin{itemize}
+  \item \codeinline{git restore taskflow.py} ne change rien alors que le fichier contient du débogage : le fichier est \emph{déjà indexé}. Utilisez d'abord \codeinline{git restore --staged}, puis \codeinline{git restore}.
+  \item \texttt{error: pathspec '...' did not match any file(s) known to git} : faute de frappe dans le chemin, ou fichier non suivi.
+  \item vous avez abandonné par erreur une modification utile : elle est perdue. Il faudra la réécrire ; c'est le prix de \codeinline{git restore}. Relisez toujours \codeinline{git diff} avant.
+  \item le débogage a été validé avec le README : voir le TP~2 pour défaire un commit.
+\end{itemize}
+\end{raggedright}
+\end{tp}
+
+\begin{correction}
+\textbf{Contenu de \texttt{README.md}} après l'étape~3 (la partie ajoutée est la section \og Utilisation \fg) :
+
+\myinputlisting[texte]{codes/readme-taskflow-v2.md}
+
+\textbf{Étapes 1 et 2.}
+
+\begin{lstlisting}[style=terminal]
+$ git status -s
+ M README.md
+$ git diff
+diff --git a/README.md b/README.md
+index 8f48930..d611997 100644
+--- a/README.md
++++ b/README.md
+@@ -2,3 +2,5 @@
+ 
+ Un gestionnaire de tâches minimal en ligne de commande, écrit en Python.
+ Projet fil conducteur du livre Git, GitHub & GitHub Actions.
++
++Brouillon à effacer
+$ git restore README.md
+$ git status -s
+$ cat README.md
+# TaskFlow
+
+Un gestionnaire de tâches minimal en ligne de commande, écrit en Python.
+Projet fil conducteur du livre "Git, GitHub & GitHub Actions" .
+\end{lstlisting}
+
+Le brouillon n'a jamais été indexé ni validé : \codeinline{git restore} l'a effacé définitivement.
+
+\textbf{Étapes 4 et 5.} \codeinline{git add .} indexe les deux fichiers ; \codeinline{git restore --staged taskflow.py} annule l'indexation du second sans toucher à son contenu :
+
+\begin{lstlisting}[style=terminal]
+$ git add .
+$ git status
+On branch main
+Changes to be committed:
+  (use "git restore --staged <file>..." to unstage)
+	modified:   README.md
+	modified:   taskflow.py
+
+$ git restore --staged taskflow.py
+$ git status
+On branch main
+Changes to be committed:
+  (use "git restore --staged <file>..." to unstage)
+	modified:   README.md
+
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+	modified:   taskflow.py
+
+\end{lstlisting}
+
+\textbf{Étapes 6 et 7.}
+
+\begin{lstlisting}[style=terminal]
+$ git commit -m "Documente l'utilisation dans le README"
+[main a65af5d] Documente l'utilisation dans le README
+ 1 file changed, 4 insertions(+)
+$ git diff
+diff --git a/taskflow.py b/taskflow.py
+index 79920a4..1676d88 100644
+--- a/taskflow.py
++++ b/taskflow.py
+@@ -26,3 +26,4 @@ if __name__ == "__main__":
+     ajouter_tache("Relire le chapitre 1")
+     terminer_tache(1)
+     lister_taches()
++    print("DEBUG", taches)
+$ git restore taskflow.py
+$ python3 taskflow.py
+1. [x] Écrire le chapitre 2
+2. [ ] Relire le chapitre 1
+$ git status
+On branch main
+nothing to commit, working tree clean
+$ git log --oneline
+a65af5d Documente l'utilisation dans le README
+3defa7e Termine la première tâche dans l'exemple d'exécution
+a00d09e Ajoute la fonction terminer_tache
+9586678 Ignore les fichiers générés par Python
+b726b4a Ajoute la création et l'affichage des tâches
+f3a6fd4 Initialise le projet TaskFlow avec un README
+\end{lstlisting}
+
+Le commit ne contient que le README : le débogage, resté dans le répertoire de travail, a ensuite été abandonné sans jamais entrer dans l'historique.
+\end{correction}
+
+%--------------------------------------------------------
+\subsection{TP 2 : défaire un commit, localement puis sur un dépôt partagé}
+
+\begin{tp}[Défaire un commit]~
+
+\tpsec{Objectif}
+Utiliser \codeinline{git reset --soft} pour corriger un commit local mal nommé, puis \codeinline{git revert} pour annuler un commit considéré comme déjà partagé.
+
+\tpsec{Environnement et prérequis}
+Le TP~1 est terminé : TaskFlow contient six commits et un répertoire de travail propre.
+
+\tpsec{Fichiers nécessaires}
+Le fichier \texttt{taskflow.py}. Vous y ajouterez, avant le bloc \texttt{if \_\_name\_\_ == "\_\_main\_\_"\string:} et avec deux lignes vides de part et d'autre, la fonction suivante, qui contient \emph{volontairement} un bogue :
+
+\myinputlisting[python]{codes/supprimer-tache-bogue.py}
+
+\tpsec{Étapes}
+\begin{enumerate}
+  \item Ajoutez la fonction \texttt{supprimer\_tache} et regardez \codeinline{git diff}.
+  \item Validez trop vite, avec un mauvais message : \codeinline{git add taskflow.py} puis \codeinline{git commit -m "wip supprimer"}. Affichez \codeinline{git log --oneline}.
+  \item Vous vous apercevez que le message est inutilisable. Le commit n'a été donné à personne : défaites-le en conservant les modifications indexées, avec
+        \verb|git reset --soft HEAD~1|. Lancez \codeinline{git status} et \codeinline{git log --oneline}.
+  \item Validez à nouveau, correctement : \codeinline{git commit -m "Ajoute la suppression de tâche"}.
+  \item Observez le journal : \codeinline{git reflog -6}. Retrouvez-vous le commit \texttt{wip supprimer} ?
+  \item Un collègue signale que \texttt{supprimer\_tache} supprime la mauvaise tâche (le bogue est \texttt{taches[numero]} au lieu de \texttt{taches[numero - 1]}). Considérez que votre commit
+        \emph{a déjà été publié} : annulez-le sans réécrire l'historique avec \codeinline{git revert --no-edit HEAD}.
+  \item Vérifiez : \codeinline{git log --oneline}, \codeinline{git status}, et que \texttt{taskflow.py} est revenu à son état d'avant (\verb|git diff HEAD~2 -- taskflow.py| ne doit rien afficher).
+  \item \emph{Réflexion.} Pourquoi ne pas avoir utilisé \codeinline{git reset --hard HEAD~1} à l'étape~6 ?
+\end{enumerate}
+
+\tpsec{Résultats attendus}
+\begin{raggedright}
+\begin{itemize}
+  \item étape~2 : \texttt{1 file changed, 5 insertions(+)} et un commit nommé \texttt{wip supprimer} ;
+  \item étape~3 : le commit \texttt{wip supprimer} n'apparaît plus dans \codeinline{git log --oneline} ; \texttt{taskflow.py} est sous \texttt{Changes to be committed} ;
+  \item étape~5 : le reflog liste encore \texttt{wip supprimer} (entrée \texttt{commit}) et l'entrée \texttt{reset: moving to HEAD\string~1} ;
+  \item étape~6 : un nouveau commit \texttt{Revert "Ajoute la suppression de tâche"} avec \texttt{1 file changed, 5 deletions(-)} ;
+  \item étape~7 : \codeinline{git log --oneline} affiche huit commits.
+\end{itemize}
+\end{raggedright}
+
+\tpsec{Vérifications à effectuer}
+\codeinline{git status} indique un répertoire de travail propre, \codeinline{python3 taskflow.py} affiche les mêmes deux lignes qu'avant le TP, et l'historique contient \emph{à la fois} le commit \og Ajoute la suppression de tâche \fg{} et son annulation.
+
+\tpsec{Erreurs possibles et résolution}
+\begin{raggedright}
+\begin{itemize}
+  \item \texttt{fatal: ambiguous argument 'HEAD\string~9': unknown revision or path not in the working tree} : vous avez reculé de plus de commits que l'historique n'en contient.
+  \item \texttt{error: Your local changes to the following files would be overwritten by merge} puis \texttt{fatal: revert failed} : le fichier que le revert doit modifier contient des modifications non validées. Validez-les (ou abandonnez-les) avant de relancer.
+  \item \texttt{git reset --soft} a laissé le fichier indexé et vous attendiez le contraire : c'est son rôle ; pour désindexer aussi, utilisez le mode par défaut (\codeinline{--mixed}).
+  \item un conflit apparaît pendant le revert : le commit à annuler touche des lignes modifiées depuis ; résolvez-le comme au chapitre~4, ou abandonnez avec \codeinline{git revert --abort}.
+\end{itemize}
+\end{raggedright}
+\end{tp}
+
+\begin{correction}
+\textbf{Étapes 1 et 2.} Le bogue est une erreur de décalage : les tâches sont affichées à partir du numéro 1, mais la liste Python commence à l'indice 0.
+
+\begin{lstlisting}[style=terminal]
+$ git diff
+diff --git a/taskflow.py b/taskflow.py
+index 79920a4..d83bf01 100644
+--- a/taskflow.py
++++ b/taskflow.py
+@@ -21,6 +21,11 @@ def terminer_tache(numero):
+     taches[numero - 1]["terminee"] = True
+ 
+ 
++def supprimer_tache(numero):
++    """Supprime la tâche portant ce numéro (à partir de 1)."""
++    del taches[numero]
++
++
+ if __name__ == "__main__":
+     ajouter_tache("Écrire le chapitre 2")
+     ajouter_tache("Relire le chapitre 1")
+$ git add taskflow.py
+$ git commit -m "wip supprimer"
+[main 5386a88] wip supprimer
+ 1 file changed, 5 insertions(+)
+$ git log --oneline -3
+5386a88 wip supprimer
+a65af5d Documente l'utilisation dans le README
+3defa7e Termine la première tâche dans l'exemple d'exécution
+\end{lstlisting}
+
+\textbf{Étapes 3 à 5.} Le commit n'étant pas partagé, \codeinline{reset --soft} le défait proprement : la branche recule, mais la modification reste indexée.
+
+\begin{lstlisting}[style=terminal]
+$ git reset --soft HEAD~1
+$ git status
+On branch main
+Changes to be committed:
+  (use "git restore --staged <file>..." to unstage)
+	modified:   taskflow.py
+
+$ git log --oneline -3
+a65af5d Documente l'utilisation dans le README
+3defa7e Termine la première tâche dans l'exemple d'exécution
+a00d09e Ajoute la fonction terminer_tache
+$ git commit -m "Ajoute la suppression de tâche"
+[main 480d493] Ajoute la suppression de tâche
+ 1 file changed, 5 insertions(+)
+$ git reflog -6
+480d493 HEAD@{0}: commit: Ajoute la suppression de tâche
+a65af5d HEAD@{1}: reset: moving to HEAD~1
+5386a88 HEAD@{2}: commit: wip supprimer
+a65af5d HEAD@{3}: commit: Documente l'utilisation dans le README
+3defa7e HEAD@{4}: commit: Termine la première tâche dans l'exemple d'exécution
+a00d09e HEAD@{5}: commit: Ajoute la fonction terminer_tache
+\end{lstlisting}
+
+L'ancien commit \texttt{5386a88} n'apparaît plus dans l'historique de la branche, mais le reflog le conserve (entrée \verb|HEAD@{2}|) : il reste récupérable pendant quelques semaines.
+Le nouveau commit a une autre empreinte (\texttt{480d493}), car son message et sa date diffèrent : c'est bien un \emph{autre} commit.
+
+\textbf{Étape 6.} Cette fois, le commit est considéré comme publié. On ne réécrit pas : on ajoute un commit inverse.
+
+\begin{lstlisting}[style=terminal]
+$ git revert --no-edit HEAD
+[main a4b4ae8] Revert "Ajoute la suppression de tâche"
+ Date: Tue Nov 17 14:30:00 2026 +0100
+ 1 file changed, 5 deletions(-)
+$ git log --oneline
+a4b4ae8 Revert "Ajoute la suppression de tâche"
+480d493 Ajoute la suppression de tâche
+a65af5d Documente l'utilisation dans le README
+3defa7e Termine la première tâche dans l'exemple d'exécution
+a00d09e Ajoute la fonction terminer_tache
+9586678 Ignore les fichiers générés par Python
+b726b4a Ajoute la création et l'affichage des tâches
+f3a6fd4 Initialise le projet TaskFlow avec un README
+$ git status
+On branch main
+nothing to commit, working tree clean
+\end{lstlisting}
+
+\textbf{Étape 8 : réflexion.} \verb|reset --hard HEAD~1| aurait fait disparaître le commit de l'historique de la branche. C'est acceptable \emph{tant que personne ne l'a récupéré}. Or nous avons supposé le commit publié :
+un collègue qui le possède déjà se retrouverait avec un historique divergent du nôtre. Le revert, lui, ajoute simplement un commit : les historiques restent compatibles.
+Le commit fautif reste visible, ce qui est un avantage pour comprendre ce qui s'est passé.
+\end{correction}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Pièges et bonnes pratiques}
+
+Les erreurs ci-dessous sont classées par gravité croissante.
+
+\begin{pieges}
+\textbf{Erreurs sans gravité (mais coûteuses en temps).}
+\begin{itemize}
+  \item \textbf{Utiliser \codeinline{git restore fichier} sur un fichier déjà indexé} et croire que le débogage a disparu : la commande n'a aucun effet visible. Retirez d'abord de l'index avec \codeinline{--staged}.
+  \item \textbf{Confondre \codeinline{git reset fichier} et \codeinline{git reset commit}.} Avec un chemin, \codeinline{reset} ne fait que désindexer ; avec un commit, il déplace la branche.
+  \item \textbf{Reculer trop loin} avec \verb|HEAD~n| : \Git\ refuse (\texttt{unknown revision}) si l'historique est plus court, mais accepte silencieusement un recul plus grand que prévu si l'historique est long.
+  Comptez avec \codeinline{git log --oneline} avant.
+  \item \textbf{Faire un \codeinline{revert} sur un répertoire de travail modifié :} \Git\ refuse si les fichiers concernés ont des modifications non validées. Validez ou abandonnez d'abord.
+\end{itemize}
+
+\textbf{Erreurs pouvant entraîner une perte de données.}
+\begin{itemize}
+  \item \textbf{\codeinline{git restore fichier} et \codeinline{git restore .}} : perte définitive des modifications non validées. Relisez \codeinline{git diff} avant.
+  \item \textbf{\codeinline{git reset --hard}} : perte définitive du travail non validé des fichiers suivis. Les commits abandonnés, eux, restent récupérables par le reflog (temporairement).
+  \item \textbf{\codeinline{git clean -f}} (surtout avec \codeinline{-d} ou \codeinline{-x}) : perte définitive de fichiers non suivis, voire de fichiers ignorés. Toujours précédé de \codeinline{git clean -n}.
+  \item \textbf{Croire que le reflog est une sauvegarde.} Il est local, il ne contient que ce qui a été validé, et ses entrées expirent. Ne l'utilisez pas comme plan de secours.
+  \item \textbf{Réécrire un commit déjà publié} (\codeinline{reset} puis publication forcée) : les collègues qui possèdent l'ancien commit voient leur historique diverger, ce qui peut conduire à des pertes de travail de leur côté. À éviter absolument sur une branche partagée (chapitre~5).
+\end{itemize}
+
+\textbf{Mauvaises pratiques présentant un risque de sécurité.}
+\begin{itemize}
+  \item \textbf{Croire qu'un \codeinline{revert} efface un secret.} Si un mot de passe ou un jeton a été validé, annuler le commit ne le supprime pas : il reste dans l'historique.
+  Considérez le secret comme compromis et changez-le (chapitres~10 et~12).
+  \item \textbf{Croire qu'un \codeinline{reset} efface un secret publié.} Si le commit a déjà été envoyé à un autre dépôt, d'autres copies le contiennent.
+  \item \textbf{Utiliser \codeinline{git clean -x} sans lire la liste} : des fichiers de configuration locaux ou des clés privées ignorés par \texttt{.gitignore} peuvent être supprimés.
+\end{itemize}
+\end{pieges}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Quiz d'auto-évaluation}
+
+\begin{quiz}
+Chaque question n'a qu'une seule bonne réponse. Répondez d'abord de tête, puis lisez la correction.
+
+\begin{qcm}
+Alice a modifié \texttt{README.md} (sans l'indexer) et veut abandonner ces modifications. Quelle commande convient ?
+\begin{choix}
+  \item \codeinline{git restore README.md}
+  \item \codeinline{git restore --staged README.md}
+  \item \codeinline{git revert README.md}
+  \item \codeinline{git reset --soft HEAD}
+\end{choix}
+\begin{reponse}{A}
+Sans option, \codeinline{git restore} remplace le fichier du répertoire de travail par la version de la zone de préparation. L'option \codeinline{--staged} ne touche qu'à la zone de préparation ; \codeinline{git revert} s'applique à des commits, pas à des fichiers.
+Attention : cette opération est irréversible.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+Quelle commande retire \texttt{taskflow.py} de la zone de préparation sans modifier le contenu du fichier ?
+\begin{choix}
+  \item \codeinline{git restore taskflow.py}
+  \item \codeinline{git restore --staged taskflow.py}
+  \item \codeinline{git clean -f}
+  \item \codeinline{git reset --hard}
+\end{choix}
+\begin{reponse}{B}
+\codeinline{git restore --staged} désindexe le fichier (comme \codeinline{git reset taskflow.py}) mais laisse le répertoire de travail intact. Les autres propositions détruisent des modifications.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+Que fait \verb|git reset --soft HEAD~1| ?
+\begin{choix}
+  \item Elle supprime le dernier commit et toutes ses modifications.
+  \item Elle défait le dernier commit en gardant ses modifications dans la zone de préparation.
+  \item Elle défait le dernier commit, désindexe ses modifications, mais laisse les fichiers intacts.
+  \item Elle crée un commit qui annule le dernier.
+\end{choix}
+\begin{reponse}{B}
+Le mode \codeinline{--soft} ne fait que déplacer la branche : la zone de préparation et le répertoire de travail restent comme avant, donc les modifications du commit défait sont toujours indexées. La proposition C décrit \codeinline{--mixed} ; la D décrit \codeinline{git revert}.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+Après \verb|git reset --hard HEAD~1| : parmi les éléments suivants, lequel est \emph{définitivement} perdu ?
+\begin{choix}
+  \item Le commit abandonné.
+  \item Les modifications validées dans le commit abandonné.
+  \item Une modification d'un fichier suivi qui n'avait jamais été validée.
+  \item Rien : le reflog conserve tout.
+\end{choix}
+\begin{reponse}{C}
+Le commit abandonné et son contenu restent récupérables par le reflog (au moins quelques semaines). Une modification jamais validée n'a laissé aucune trace dans la base de données de \Git, que \codeinline{--hard} écrase.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+Un commit contenant un bogue a déjà été récupéré par toute l'équipe. Quelle est la façon sûre de l'annuler ?
+\begin{choix}
+  \item \codeinline{git reset --hard} puis forcer la publication.
+  \item \codeinline{git revert} sur ce commit.
+  \item Supprimer le dossier \texttt{.git} et recommencer.
+  \item \codeinline{git clean -f}.
+\end{choix}
+\begin{reponse}{B}
+\codeinline{git revert} ajoute un commit inverse et ne réécrit pas l'historique : les copies de vos collègues restent compatibles avec la vôtre. Les autres propositions réécrivent l'historique ou détruisent des données.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+Quelle précaution prendre avant d'exécuter \codeinline{git clean -f} ?
+\begin{choix}
+  \item Exécuter \codeinline{git clean -n} pour afficher la liste des fichiers qui seraient supprimés.
+  \item Exécuter \codeinline{git restore .} pour tout sauvegarder.
+  \item Exécuter \codeinline{git reset --hard} pour repartir d'un état propre.
+  \item Aucune : la commande est réversible grâce au reflog.
+\end{choix}
+\begin{reponse}{A}
+Les fichiers non suivis n'ont jamais été validés : ni le reflog ni aucun commit ne peut les restituer. L'option \codeinline{-n} (\emph{dry run}) est la seule façon de vérifier la liste avant de supprimer.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+Alice exécute \codeinline{git revert --no-edit} sur un ancien commit \emph{du milieu} de l'historique. Que devient ce commit ?
+\begin{choix}
+  \item Il est supprimé de l'historique.
+  \item Il reste dans l'historique ; un nouveau commit qui l'inverse est ajouté à la fin.
+  \item Il est déplacé en tête de la branche.
+  \item Il est fusionné avec le commit suivant.
+\end{choix}
+\begin{reponse}{B}
+\codeinline{git revert} complète l'historique au lieu de le réécrire : le commit annulé et son inverse sont tous deux conservés, et les commits postérieurs sont inchangés.
+\end{reponse}
+\end{qcm}
+\end{quiz}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Synthèse}
+
+\begin{resume}
+\begin{itemize}
+  \item Pour annuler, on se demande d'abord \textbf{où est la modification} (répertoire de travail, zone de préparation, commit local, commit partagé), puis \textbf{si elle est partagée}.
+  \item \codeinline{git restore fichier} abandonne des modifications non validées (\textbf{irréversible}) ; \codeinline{git restore --staged fichier} désindexe sans toucher au fichier ; \codeinline{--source} restaure depuis un commit.
+  \item \codeinline{git clean} supprime les fichiers non suivis : toujours précédé de \codeinline{-n}, \textbf{irréversible}.
+  \item \codeinline{git reset} déplace la branche : \codeinline{--soft} garde tout indexé, \codeinline{--mixed} (défaut) désindexe, \codeinline{--hard} remet aussi le répertoire de travail. Il \textbf{réécrit l'historique} : à réserver aux commits non partagés.
+  \item \codeinline{git revert} annule un commit en \textbf{ajoutant} un commit inverse : sûr sur un historique partagé.
+  \item Le \textbf{reflog} (\codeinline{git reflog}, \verb|ORIG_HEAD|) permet de retrouver des \emph{commits} abandonnés ; jamais du travail non validé.
+  \item Un \codeinline{revert} n'efface pas un secret de l'historique ; un \codeinline{reset} non plus s'il a été publié.
+\end{itemize}
+\end{resume}
+
+\textbf{Aide-mémoire des commandes du chapitre.}
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}p{7.7cm}p{7.2cm}@{}}
+\toprule
+\textbf{Commande} & \textbf{Rôle}\\
+\midrule
+\codeinline{git restore fichier} & Abandonne les modifications non indexées d'un fichier (irréversible).\\
+\codeinline{git restore --staged fichier} & Retire un fichier de la zone de préparation.\\
+\verb|git restore --source=HEAD~1 fichier| & Restaure un fichier depuis un autre commit.\\
+\codeinline{git clean -n} puis \codeinline{git clean -f} & Prévisualise, puis supprime les fichiers non suivis.\\
+\codeinline{git reset --soft} \emph{commit} & Déplace la branche ; garde tout indexé.\\
+\codeinline{git reset} \emph{commit} & Déplace la branche ; désindexe (mode \codeinline{--mixed}).\\
+\codeinline{git reset --hard} \emph{commit} & Déplace la branche ; remet aussi le répertoire de travail (danger).\\
+\codeinline{git revert --no-edit} \emph{commit} & Ajoute un commit qui annule le commit indiqué.\\
+\codeinline{git reflog} & Affiche le journal local des déplacements de \texttt{HEAD}.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\begin{biblio}
+  \item \textbf{Pro Git} (S. Chacon, B. Straub), édition française :
+  \href{https://git-scm.com/book/fr/v2/Les-bases-de-Git-Annuler-des-actions}{2.4 Annuler des actions} ;
+  \href{https://git-scm.com/book/fr/v2/Utilitaires-Git-Reset-d\%C3\%A9mystifi\%C3\%A9}{7.7 Reset démystifié}.
+  \item Documentation officielle de Git :
+  \href{https://git-scm.com/docs/git-restore}{git-restore},
+  \href{https://git-scm.com/docs/git-reset}{git-reset},
+  \href{https://git-scm.com/docs/git-revert}{git-revert},
+  \href{https://git-scm.com/docs/git-clean}{git-clean} et
+  \href{https://git-scm.com/docs/git-reflog}{git-reflog}.
+  La page \href{https://git-scm.com/docs/git}{git} contient la section « Reset, restore and revert », qui compare les trois commandes.
+\end{biblio}
+
+\finchapitre
+\end{document}

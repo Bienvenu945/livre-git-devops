@@ -1,0 +1,343 @@
+% \mainfolder est ../ si compilation d'un chapitre, sinon c'est vide
+\ProvidesPackage{\mainfolder exo7book-screen}
+% ----------------------------------------------------------------------
+% Mise en page, titres, environnements pédagogiques.
+% Adapté de exo7book-screen.sty (modèle Exo7) :
+%   - palette bleu nuit / vert technique / gris clair (au lieu du rouge Exo7)
+%   - environnements du livre : objectifs, definition, important, attention,
+%     exemple, astuce, tp, pieges, resume, quiz (+ qcm, choix, reponse)
+% ----------------------------------------------------------------------
+% Format de la page : A4, marges de 2,5 cm, recto verso
+\usepackage[a4paper,
+  nomarginpar, nofoot,
+  margin = 2.5cm,
+  bindingoffset=0cm,
+  headsep=21pt, heightrounded,
+]{geometry}
+% pas de retrait
+\setlength{\parindent}{0cm}
+\setlength{\parskip}{0.4\baselineskip plus 2pt}
+% Interligne 1,2
+\linespread{1.2}
+\raggedbottom
+% ======================================================================
+\usepackage{\mainfolder exo7book-common}
+% ======================================================================
+
+% ----------------------------------------------------------------------
+% Police par défaut : Charter (mathdesign si disponible, sinon psnfss)
+\IfFileExists{mathdesign.sty}{%
+  \usepackage[charter]{mathdesign}%
+}{%
+  \usepackage{charter}%
+}
+
+%\usepackage[varqu,varl]{inconsolata}
+
+% Police pour l'entête
+\newcommand{\entetefonte}[1]{\textls[-10]{\textsc{#1}}}
+
+% Police pour les sections et les titres de boîtes (Helvetica)
+\newcommand{\sectionfonte}{\fontfamily{phv}\bfseries}
+% Police pour les titres de chapitre
+\newcommand{\titrefonte}{\fontfamily{phv}\bfseries}
+
+% ----------------------------------------------------------------------
+% Microtype
+\usepackage[kerning=true,activate={true,nocompatibility},final,tracking=true,spacing=true,factor=1100,stretch=20,shrink=20]{microtype}
+% ----------------------------------------------------------------------
+% Overfull/Underfull
+\tolerance=250%
+\emergencystretch=1.5em%
+\hfuzz=2pt % Pas de warning overfull horizontal
+\vfuzz=2pt % Pas de warning overfull vertical
+\hbadness=10000 % Pas de warning underfull
+\vbadness=10000 % Pas de warning underfull
+%
+% ----------------------------------------------------------------------
+% saut de page
+\usepackage{needspace}
+% ----------------------------------------------------------------------
+% réduction espace pour les environnements align and co
+\usepackage{etoolbox}
+\newcommand{\smalldisplayskips}{%
+\setlength{\abovedisplayskip}{4pt plus 3pt}%
+\setlength{\belowdisplayskip}{4pt plus 3pt}%
+\setlength{\abovedisplayshortskip}{1pt plus 3pt}%
+\setlength{\belowdisplayshortskip}{1pt plus 3pt}%
+}
+\appto{\normalsize}{\smalldisplayskips}
+\appto{\small}{\smalldisplayskips}
+\appto{\footnotesize}{\smalldisplayskips}
+% ----------------------------------------------------------------------
+% Sommaire
+\usepackage[titles]{tocloft}  % pour l'indentation des pages > 100
+\setlength{\cftchapnumwidth}{2.55em}
+\setlength{\cftsecindent}{2.55em}
+\AtBeginDocument{\renewcommand{\contentsname}{Sommaire}}
+% ----------------------------------------------------------------------
+% Définition d'un terme, mise en relief
+\newcommand{\defi}[1]{{\color{vertgit}\textbf{\emph{#1}}}}
+\newcommand{\evidence}[1]{{\color{bleumoyen}\textbf{\emph{#1}}}}
+
+% ----------------------------------------------------------------------
+% Titre du livre (page de garde + sommaire)
+%\newcommand{\montitre}[1]{
+%\pagestyle{empty}\thispagestyle{empty}
+%\vspace*{0.22\textheight}
+%\begin{center}
+%\Huge #1
+%\end{center}
+%\vspace{1.2cm}
+%\begin{center}
+%\LogoGit{5}
+%\end{center}
+%\addtocontents{toc}{\protect\setcounter{tocdepth}{1}}
+%\tableofcontents
+%\pagestyle{chapterpage}
+%}
+
+% ----------------------------------------------------------------------
+% Titre du livre
+\newcommand{\montitre}[1]{
+% Pour la numerotation d'avant chapitres
+%\pdfcatalog{%
+%  /PageLabels<<%
+%    /Nums[%
+%      % Page numbers are zero based.
+%      % Uppercase roman numbers starting with first page.
+%      0<</S/a>>%
+%      % Arabic numbers starting with current page.
+%      \the\numexpr\value{page}-1\relax<</S/r>>%
+%    ]%
+%  >>%
+%}
+\pagestyle{empty}\thispagestyle{empty}
+\begin{center}
+\Huge #1
+\end{center}
+\begin{center}
+\LogoGit{5}
+\end{center}
+\addtocontents{toc}{\protect\setcounter{tocdepth}{1}}
+\tableofcontents
+\pagestyle{chapterpage}
+}
+
+
+
+
+
+% ----------------------------------------------------------------------
+% Les chapitres
+
+\newcommand{\debutchapitres}{\cleardoublepage\pagestyle{main}\thispagestyle{empty}\setcounter{page}{0}
+% Pour la numérotation cohérente pdf/latex
+\pdfcatalog{%
+  /PageLabels<<%
+    /Nums[%
+      % Page numbers are zero based.
+      % Uppercase roman numbers starting with first page.
+      0<</S/R>>%
+      % Arabic numbers starting with current page.
+      \the\numexpr\value{page}-1\relax<</S/D>>%
+    ]%
+  >>%
+}
+}
+
+\usepackage[explicit,pagestyles]{titlesec}
+
+\titleformat{\chapter}[block]
+  {\raggedleft\titrefonte}% format
+  {}% label
+  {0pt}% sep
+  {% the title
+    \begin{tikzpicture}
+      \node[black, above left, inner ysep=0pt, text width=.7\linewidth, align=right, node font=\huge]{\color{bleunuit}#1};
+      \draw[vertgit,line width=5pt] (0,-.1) -- (0,2.1);
+      \ifstandalone % Style chapitre si on compile un seul chapitre : pas de numéro
+      \else % Style chapitre si on compile un seul livre
+        \coordinate (C) at (2,1.7);
+        \node[left, lightgray, inner sep=0pt] at (C) {\chaptertitlename};
+        \node[left, lightgray, inner sep=0pt, scale=3] at ([yshift=-20pt]C) {~\thechapter};
+      \fi
+    \end{tikzpicture}
+  }
+\titleformat{name=\chapter,numberless}[block]
+  {\raggedleft\titrefonte}% format
+  {}% label
+  {0pt}% sep
+  {% the title
+    \begin{tikzpicture}
+      \node[black, above left, inner ysep=0pt, text width=.7\linewidth, align=right, node font=\huge]{\color{bleunuit}#1};
+      \draw[vertgit,line width=5pt] (0,-.1) -- (0,2.1);
+    \end{tikzpicture}
+  }
+
+\newcommand{\chapitre}[2][]{
+\clearemptydoublepage\thispagestyle{empty}
+\setcounter{definition}{0}
+\setcounter{exemple}{0}
+\setcounter{tp}{0}
+\setcounter{algo}{0}
+\setcounter{qcmcount}{0}
+\setcounter{equation}{0}
+\ifx&#1&\chapter{#2}\else\chapter[#1]{#2}\fi
+}
+\newcommand{\finchapitre}{}
+% les sections
+
+\makeatletter
+\renewcommand{\thesection}{\@arabic\c@section}
+\makeatother
+
+\titleformat{\section}
+  {\Needspace{10\baselineskip}\sectionfonte\selectfont\color{bleunuit}\LARGE}% format
+  {}% label
+  {0pt}% sep
+  {\thesection.~#1}
+
+\titleformat{name=\section,numberless}
+  {\Needspace{10\baselineskip}\sectionfonte\selectfont\color{bleunuit}\LARGE}% format
+  {}% label
+  {0pt}% sep
+  {#1}
+
+% les sous-sections
+\titleformat{\subsection}
+  {\Needspace{5\baselineskip}\sectionfonte\selectfont\color{vertgit}\Large}% format
+  {}% label
+  {0pt}% sep
+  {\thesubsection.~#1}
+
+\titleformat{name=\subsection, numberless}
+  {\Needspace{5\baselineskip}\sectionfonte\selectfont\color{vertgit}\Large}% format
+  {}% label
+  {0pt}% sep
+  {#1}
+
+% les sous-sous-sections
+\titleformat{\subsubsection}
+  {\Needspace{4\baselineskip}\sectionfonte\selectfont\color{bleumoyen}\large}% format
+  {}% label
+  {0pt}% sep
+  {#1}
+
+% ----------------------------------------------------------------------
+% Format en-têtes
+\newpagestyle{main}[\small]{
+  \setheadrule{0pt}
+  \sethead[{\color{gray}\entetefonte{\chaptertitle}}]% even-left
+          []% even-center
+          [{\color{gray}\entetefonte{\thesection.~\sectiontitle}}\quad{\large\textbf{\thepage}}]% even-right
+          {{\color{gray}\entetefonte{\chaptertitle}}}% odd-left
+          {}% odd-center
+          {{\color{gray}\entetefonte{\thesection.~\sectiontitle}}\quad{\large\textbf{\thepage}}}% odd-right
+}
+\newpagestyle{chapterpage}[\small]{
+  \setheadrule{0pt}%
+  \sethead[]% even-left
+          []% even-center
+          []% even-right
+          {}% odd-left
+          {}% odd-center
+          {}% odd-right
+}
+\assignpagestyle{\chapter}{chapterpage}
+\pagestyle{main}
+% ----------------------------------------------------------------------
+% Personnalisation pour les définitions, exemples, travaux pratiques,...
+\usepackage{amsthm}
+
+\newtheoremstyle{definitionexo7}% name
+{3pt}% Space above
+{3pt}% Space below
+{\upshape}% Body font
+{}% Indent amount
+{\bfseries}% Theorem head font
+{.\newline}% Punctuation after theorem head
+{0pt\Needspace{3\baselineskip}}% Space after theorem head
+{}% Theorem head spec (can be left empty, meaning ‘normal’ )
+
+\theoremstyle{definitionexo7}
+\newtheorem{definition}{Définition}
+\newtheorem*{remarque*}{Remarque}
+\newtheorem{exemple}{Exemple}
+\newtheorem{tp}{Travaux pratiques}
+\newtheorem{algo}{Code}
+\newtheorem*{quiz}{Quiz d'auto-évaluation}
+
+% boîtes colorées
+\usepackage{tcolorbox}
+\tcbuselibrary{theorems, skins, breakable}
+\tcbset{
+  leftlined/.style 2 args={
+    blanker, breakable,
+    borderline west={#1}{0pt}{#2},left={#1*14/10+7pt},top=1ex, bottom=1ex
+  }
+}
+
+% environnements numérotés (même mécanique que le modèle Exo7)
+\tcolorboxenvironment{definition}{leftlined={5pt}{vertgit}}
+\tcolorboxenvironment{remarque*}{leftlined={5pt}{black!21,decorate,decoration={name=snake}}}
+\tcolorboxenvironment{exemple}{leftlined={5pt}{gray}}
+\tcolorboxenvironment{tp}{leftlined={5pt}{bleunuit}}
+\tcolorboxenvironment{algo}{leftlined={5pt}{gray}}
+\tcolorboxenvironment{quiz}{leftlined={2pt}{lightgray,decorate,decoration={name=zigzag}}}
+
+% environnements non numérotés avec titre : style commun
+\tcbset{
+  boitegit/.style 2 args={%
+    enhanced, breakable, sharp corners,
+    colback=#1!5, colframe=#1, boxrule=0.4pt,
+    borderline west={3pt}{0pt}{#1},
+    fonttitle=\sectionfonte\selectfont, coltitle=white, colbacktitle=#1,
+    title={#2},
+    left=9pt, right=8pt, top=5pt, bottom=5pt, toptitle=2pt, bottomtitle=2pt,
+    before skip=10pt plus 2pt, after skip=10pt plus 2pt}
+}
+\newtcolorbox{objectifs}{boitegit={bleunuit}{Objectifs pédagogiques}}
+\newtcolorbox{important}{boitegit={vertgit}{À retenir}}
+\newtcolorbox{attention}{boitegit={orangealerte}{Attention}}
+\newtcolorbox{astuce}{boitegit={bleumoyen}{Astuce professionnelle}}
+\newtcolorbox{pieges}{boitegit={rougealerte}{Pièges et bonnes pratiques}}
+\newtcolorbox{resume}{boitegit={bleunuit}{Synthèse du chapitre}}
+\newtcolorbox{correction}{boitegit={vertgit}{Correction détaillée}}
+
+% rubriques à l'intérieur d'un TP
+\newcommand{\tpsec}[1]{\par\medskip\noindent{\sectionfonte\selectfont\color{bleumoyen}#1}\par\nopagebreak\smallskip}
+
+% quiz : \begin{qcm} énoncé \begin{choix} \item ... \end{choix}
+%        \begin{reponse}{B} explication \end{reponse} \end{qcm}
+\newcounter{qcmcount}
+\newenvironment{qcm}{\par\medskip\stepcounter{qcmcount}\noindent\textbf{Question~\theqcmcount.}~}{\par\medskip}
+\newenvironment{choix}{\begin{enumerate}[label=\textbf{\Alph*.},nosep,leftmargin=2.2em]}{\end{enumerate}}
+\newenvironment{reponse}[1]{\par\smallskip\noindent{\color{vertgit}\textbf{Bonne réponse : #1.}}~}{\par}
+
+% bibliographie propre à chaque chapitre
+\newenvironment{biblio}{\section*{Bibliographie du chapitre}\begin{itemize}[nosep]}{\end{itemize}}
+
+% ----------------------------------------------------------------------
+% Encadrement auteurs
+\newcommand{\auteurs}[1]{\vspace*{\fill}\textbf{\titrefonte\selectfont\color{gray}Auteurs}#1
+}
+
+% ----------------------------------------------------------------------
+% Algorithmes
+% bloc de code (\insertcode[style]{fichier}{légende})
+\newcommand{\insertcode}[3][terminal]{
+\begin{algo}[{\sl{\color{gray}#3}}]
+\myinputlisting[#1]{#2}
+\end{algo}
+}
+% code en ligne (\codeinline) : ne pas l'employer dans un titre ni dans un
+% argument de macro (utiliser alors \texttt)
+\newcommand{\codeinline}[1]{\lstinline!#1!}
+
+% ----------------------------------------------------------------------
+% Package liens hypertextes
+% Attention : hyperref doit être le dernier package chargé.
+\usepackage[hypertexnames=false,pdfencoding=auto]{hyperref}
+\hypersetup{colorlinks=true, linkcolor=bleumoyen, urlcolor=bleumoyen, citecolor=bleumoyen,
+pdftitle={Git, GitHub et GitHub Actions — De zéro à expert}, pdfauthor={}}

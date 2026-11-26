@@ -1,0 +1,206 @@
+% \mainfolder est ../ si compilation d'un chapitre, sinon c'est vide
+\ProvidesPackage{\mainfolder exo7book-common}
+% --------------------------------------------------------------------
+% Partie commune : langue, couleurs, figures TikZ, listings de code.
+% Adapté de exo7book-common.sty (modèle Exo7).
+% ===================================================================
+
+% ----------------------------------------------------------------------
+% Pour différencier pdflatex, lualatex, xelatex
+\usepackage{iftex}
+% ----------------------------------------------------------------------
+% Encodages (UTF-8) et polices avec accents dans les pdf
+\ifPDFTeX % PDFLaTeX (moteur retenu pour ce livre)
+  \usepackage[utf8]{inputenc}
+  \usepackage[T1]{fontenc}
+\else % LuaLaTeX & XeLaTeX
+  \usepackage{fontspec}
+  \DeclareTextCommandDefault{\nobreakspace}{\leavevmode\nobreak\ }
+\fi
+% ----------------------------------------------------------------------
+% Francisation du LaTeX (babel-french est indispensable pour la typographie
+% française ; le repli sur l'anglais n'existe que pour ne pas bloquer une
+% machine où le paquet manque, et il émet un avertissement visible).
+\IfFileExists{french.ldf}{%
+  \usepackage[french]{babel}%
+}{%
+  \PackageWarning{exo7book-common}{Fichier french.ldf introuvable (paquet babel-french) :
+    repli sur l'anglais. Installez babel-french pour la typographie française}%
+  \usepackage[english]{babel}%
+  \newcommand{\og}{«\,}\newcommand{\fg}{\,»}%
+}
+\AtBeginDocument{%
+  \ifdefined\frenchbsetup\frenchbsetup{ReduceListSpacing=true}\fi
+  \ifdefined\listindentFB\setlength{\listindentFB}{0pt}\fi
+  \setlist[itemize,1]{label=\raisebox{-0.2ex}{\textbullet}}
+  \setlist[itemize,2]{label=\raisebox{-0.2ex}{\textbullet}}
+  \setlist[itemize,3]{label=\raisebox{-0.2ex}{\textbullet}}
+}
+% ----------------------------------------------------------------------
+% Pour l'inclusion des chapitres
+\usepackage{import}
+\makeatletter
+\@ifundefined{import@path}{\def\import@path{}}{}
+\makeatother
+% ----------------------------------------------------------------------
+% Pour inclure des images, listes personnalisées, tableaux soignés
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{adjustbox}
+\usepackage{enumitem}
+\usepackage{booktabs}
+\usepackage{array}
+% ----------------------------------------------------------------------
+% Pour l'utilisation des couleurs
+\ifincolor\relax\else
+  % impression en gris
+  \PassOptionsToPackage{gray}{xcolor}
+\fi
+\usepackage[x11names]{xcolor}
+% ---- Charte graphique : bleu nuit, vert technique, gris clair
+\definecolor{bleunuit}{HTML}{0B1F3A}
+\definecolor{bleumoyen}{HTML}{1F4E8C}
+\definecolor{vertgit}{HTML}{14804A}
+\definecolor{grisclair}{HTML}{E8ECF1}
+\definecolor{orangealerte}{HTML}{C0560A}
+\definecolor{rougealerte}{HTML}{B3261E}
+% ----------------------------------------------------------------------
+% Pour les images
+\usepackage{tikz}
+\usetikzlibrary{calc,shadows,arrows.meta,patterns,matrix,positioning,%
+  shapes.geometric,fit,backgrounds,decorations.pathmorphing,babel}
+% --- la commande pour inclure les images (comme dans le modèle Exo7).
+% Pour inclure le fichier 'figures/abc.tikz' il faut faire \tikzinput{abc}
+% Le chemin est relatif au dossier du chapitre (\input@path est positionné
+% par \import quand on compile le livre entier).
+\newcommand{\tikzinput}[1]{\input{figures/#1.tikz}}
+% --- figure flottante, légendée et référençable :
+%     \figurelegende{fichier-sans-extension}{Légende}{label}
+\newcommand{\figurelegende}[3]{%
+\begin{figure}[htbp]
+\centering
+\adjustbox{max width=\linewidth}{\tikzinput{#1}}
+\caption{#2}\label{#3}
+\end{figure}}
+% --- les styles pour les images
+\usepackage{\mainfolder exo7tikz}
+% --- Petit logo du livre (graphe de commits)
+\newcommand{\LogoGit}[1]{% input : échelle
+\begin{tikzpicture}[scale=0.1*#1,transform shape]
+  \draw[line width=1.5pt,bleunuit] (0,0)--(3,0)--(6,0) (3,0)--(5,3);
+  % corps du \foreach entre accolades : indispensable avec babel-french,
+  % où le « ; » est un caractère actif au moment de l'exécution
+  \foreach \p in {(0,0),(3,0),(6,0),(5,3)}{
+    \fill[vertgit,draw=bleunuit,line width=1pt] \p circle (0.55);
+  }
+\end{tikzpicture}}
+% ----------------------------------------------------------------------
+% Double page blanche pour début de chapitre
+\makeatletter
+\newcommand*{\clearemptydoublepage}{\clearpage\if@twoside \ifodd\c@page\else
+\hbox{}%
+\thispagestyle{empty}%
+\newpage%
+\if@twocolumn\hbox{}\newpage\fi\fi\fi}
+\makeatother
+% ----------------------------------------------------------------------
+% Multi colonnes
+\usepackage{multicol}
+\setlength{\columnseprule}{0.2mm}
+% ----------------------------------------------------------------------
+% Pour insérer des codes (listings)
+
+% Récupérer le répertoire du chapitre en cours
+\makeatletter
+  \def\chapterpath{\import@path}
+\makeatother
+
+% Chargement de listings (avant toute définition de langage)
+\ifPDFTeX
+  \usepackage{listingsutf8}
+\else
+  \usepackage{listings}
+\fi
+% Langages absents de listings : YAML, JSON, fichiers INI de Git, commandes Git
+\lstdefinelanguage{YAML}{%
+  morekeywords={true,false,null},
+  sensitive=false,
+  comment=[l]{\#},
+  morestring=[b]",
+  morestring=[b]'}
+\lstdefinelanguage{JSON}{%
+  morekeywords={true,false,null},
+  sensitive=true,
+  morestring=[b]"}
+\lstdefinelanguage{INI}{%
+  morecomment=[l]{\#},
+  morecomment=[l]{;},
+  moredelim=[s][\color{bleumoyen}]{[}{]},
+  morestring=[b]"}
+\lstdefinelanguage{Git}{%
+  morekeywords={git},
+  sensitive=true,
+  comment=[l]{\#},
+  morestring=[b]",
+  morestring=[b]'}
+
+% définition de \myinputlisting (avec choix du style de code)
+\ifPDFTeX
+  \newcommand{\myinputlisting}[2][terminal]{%
+    \lstinputlisting[style=#1,inputencoding=utf8/latin1]{\chapterpath #2}}
+\else
+  \newcommand{\myinputlisting}[2][terminal]{%
+    \lstinputlisting[style=#1]{\chapterpath #2}}
+\fi
+% les « langages » du livre
+\newcommand{\Git}{\texttt{Git}}
+\newcommand{\GitHub}{\texttt{GitHub}}
+\newcommand{\Bash}{\texttt{Bash}}
+\newcommand{\home}{\textasciitilde}
+% réglages communs pour les blocs de code et le code en ligne
+\lstset{
+  language={},
+  basicstyle=\ttfamily,
+  upquote=true,
+  columns=flexible,
+  keepspaces=true,
+  showspaces=false,
+  showstringspaces=false,
+  literate={é}{{\'e}}1 {è}{{\`e}}1 {ê}{{\^e}}1 {ë}{{\"e}}1 {à}{{\`a}}1 {â}{{\^a}}1 {ù}{{\`u}}1 {û}{{\^u}}1 {ô}{{\^o}}1 {î}{{\^i}}1 {ï}{{\"i}}1 {ç}{{\c c}}1 {É}{{\'E}}1 {È}{{\`E}}1 {À}{{\`A}}1 {œ}{{\oe}}1}
+\lstdefinestyle{codebase}{%
+  basicstyle=\ttfamily\small,
+  columns=fullflexible,
+  keepspaces=true,
+  upquote=true,
+  showstringspaces=false,
+  showspaces=false,
+  breaklines=true,
+  breakindent=1em,
+  tabsize=2,
+  backgroundcolor=\color{grisclair!45},
+  frame=l,
+  framerule=2.5pt,
+  rulecolor=\color{vertgit},
+  xleftmargin=8pt,
+  framexleftmargin=4pt,
+  aboveskip=0.8\baselineskip,
+  belowskip=0.6\baselineskip,
+  commentstyle=\color{gray}\itshape,
+  keywordstyle=\color{vertgit},
+  stringstyle=\color{bleumoyen},
+  literate={é}{{\'e}}1 {è}{{\`e}}1 {ê}{{\^e}}1 {ë}{{\"e}}1 {à}{{\`a}}1 {â}{{\^a}}1 {ù}{{\`u}}1 {û}{{\^u}}1 {ô}{{\^o}}1 {î}{{\^i}}1 {ï}{{\"i}}1 {ç}{{\c c}}1 {É}{{\'E}}1 {È}{{\`E}}1 {À}{{\`A}}1 {œ}{{\oe}}1}
+% un style par famille de code (Bash et terminal, Git, YAML, JSON, Python)
+\lstdefinestyle{terminal}{style=codebase,language=bash}
+\lstdefinestyle{git}{style=codebase,language=Git}
+\lstdefinestyle{gitconfig}{style=codebase,language=INI}
+\lstdefinestyle{yaml}{style=codebase,language=YAML}
+\lstdefinestyle{json}{style=codebase,language=JSON}
+\lstdefinestyle{python}{style=codebase,language=Python}
+\lstdefinestyle{texte}{style=codebase,language={}}
+\lstdefinestyle{ignore}{style=codebase,language=INI}
+% ----------------------------------------------------------------------
+% Faire passer une ligne si un environnement commence par une liste
+\newcommand{\sauteligne}{\leavevmode\vspace{-\baselineskip}}
+% ----------------------------------------------------------------------
+% Numérotation des équations par chapitre
+\renewcommand\theequation{\arabic{equation}}

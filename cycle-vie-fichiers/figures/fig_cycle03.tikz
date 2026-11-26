@@ -1,0 +1,11 @@
+\begin{tikzpicture}[font=\small]
+\node[zone, minimum width=3.6cm, minimum height=1.8cm] (T) at (0,0)
+  {\textbf{Répertoire}\\[-1pt]\textbf{de travail}};
+\node[zonebleue, minimum width=3.6cm, minimum height=1.8cm] (I) at (5.6,0)
+  {\textbf{Zone de}\\[-1pt]\textbf{préparation}};
+\node[zonevert, minimum width=3.6cm, minimum height=1.8cm] (H) at (11.2,0)
+  {\textbf{Dernier commit}\\[-1pt]{\footnotesize (\texttt{HEAD})}};
+\draw[lien double] (T.east) -- node[commande, above] {git diff} (I.west);
+\draw[lien double] (I.east) -- node[commande, above] {git diff -{}-staged} (H.west);
+\draw[lien double, dashed] (T.south) to[bend right=22] node[commande, below] {git diff HEAD} (H.south);
+\end{tikzpicture}

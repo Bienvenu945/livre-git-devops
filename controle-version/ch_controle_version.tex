@@ -1,0 +1,971 @@
+\documentclass[class=report,12pt,crop=false]{standalone}
+\usepackage[screen]{../exo7book}
+
+\begin{document}
+
+%====================================================================
+\chapitre{Philosophie du contrôle de version distribué}
+%====================================================================
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Introduction}
+
+%--------------------------------------------------------
+\subsection{Le problème}
+
+Imaginez un dossier \texttt{rapport} qui contient, après trois semaines de travail à plusieurs,
+les fichiers \texttt{rapport\_v2.docx}, \texttt{rapport\_v2\_corrige.docx}, \texttt{rapport\_final.docx}
+et \texttt{rapport\_final\_VRAIMENT\_final.docx}. Personne ne sait plus lequel est le bon, qui a changé quoi,
+ni comment revenir à l'état de la semaine dernière.
+
+Ce désordre n'est pas qu'une question de rangement. Dès que plusieurs personnes modifient les mêmes fichiers,
+deux questions deviennent critiques :
+\begin{itemize}
+  \item comment ne pas écraser le travail des autres ?
+  \item comment savoir, six mois plus tard, \emph{pourquoi} une ligne a été modifiée, et par qui ?
+\end{itemize}
+Les \evidence{systèmes de contrôle de version} répondent à ces deux questions.
+\Git\ est aujourd'hui l'outil de référence dans le développement logiciel.
+
+%--------------------------------------------------------
+\subsection{Le contexte professionnel}
+
+Dans une équipe de développement, l'historique \Git\ est bien plus qu'une sauvegarde : c'est le support de la
+\emph{revue de code} (les Pull Requests, chapitre~7), de l'\emph{intégration continue} (chapitres~8 et~9)
+et du \emph{déploiement automatisé} (chapitre~10).
+Comprendre \Git\ revient à comprendre la colonne vertébrale du travail logiciel moderne.
+
+%--------------------------------------------------------
+\subsection{Prérequis et fil conducteur}
+
+\textbf{Prérequis.} Aucune connaissance de \Git\ n'est supposée. Il suffit de savoir ouvrir un terminal,
+se déplacer dans les dossiers (\codeinline{cd}, \codeinline{ls}, \codeinline{mkdir}) et éditer un fichier texte.
+Ces gestes sont rappelés au fur et à mesure.
+
+\textbf{Un projet fil conducteur : TaskFlow.}
+Tout au long du livre, nous suivons un projet fictif unique, \texttt{TaskFlow},
+un petit gestionnaire de tâches en ligne de commande écrit en \texttt{Python}.
+Il est développé par \texttt{Alice Martin} (utilisatrice \texttt{alice}), rejointe plus tard par d'autres contributeurs.
+Les adresses de courriel du livre utilisent le domaine \texttt{example.com}, réservé à la documentation :
+elles ne désignent aucune vraie personne.
+Dans ce chapitre, Alice prépare son poste de travail et son dossier \texttt{\home/dev/taskflow} ;
+le dépôt lui-même sera créé au chapitre~2.
+
+\textbf{Place dans le livre.} Ce chapitre pose les fondations. Le chapitre~2 y construira le cycle de vie
+d'un fichier et les premiers \emph{commits} ; les chapitres~4 et~5 traiteront des branches ;
+les chapitres~6 et~7 introduiront \GitHub\ ; les chapitres~8 à~10 et~13 l'automatisation avec \GitHub\ Actions.
+
+\begin{important}
+\textbf{Comment lire les blocs de commandes de ce livre.}
+\begin{itemize}
+  \item Un \defi{terminal} est la fenêtre dans laquelle on tape des commandes ; un \defi{interpréteur} (en anglais
+  \emph{shell}), par exemple \Bash, lit chaque ligne et l'exécute.
+  \item Le signe \codeinline{$} en début de ligne représente l'invite de commande : il s'affiche tout seul,
+  il ne faut \textbf{pas} le recopier.
+  \item Les lignes sans \codeinline{$} sont la réponse affichée par le terminal.
+  \item Une commande s'écrit \emph{nom} \emph{options} \emph{arguments}. Une option courte s'écrit avec un tiret
+  (\codeinline{-c}), une option longue avec deux (\codeinline{--global}).
+  \item Les sorties ont été obtenues avec \Git\ 2.43.0 sous Linux ; chemins, dates et empreintes peuvent
+  légèrement différer chez vous. Sous Windows, utilisez \emph{Git Bash} (installé avec \Git).
+\end{itemize}
+\end{important}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Objectifs pédagogiques}
+
+\begin{objectifs}
+À la fin de ce chapitre, vous saurez :
+\begin{enumerate}
+  \item \textbf{expliquer} ce qu'est un système de contrôle de version et quels problèmes il résout ;
+  \item \textbf{comparer} les systèmes centralisés et distribués, et justifier le choix d'architecture de \Git\ ;
+  \item \textbf{distinguer} \Git\ (un outil local) de \GitHub\ (un service d'hébergement) ;
+  \item \textbf{identifier} les trois états d'un fichier (modifié, indexé, validé) et les trois zones correspondantes ;
+  \item \textbf{installer, configurer et vérifier} \Git\ : identité, éditeur, nom de la branche initiale.
+\end{enumerate}
+\end{objectifs}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Cours théorique}
+
+%--------------------------------------------------------
+\subsection{Qu'est-ce que le contrôle de version ?}
+
+\begin{definition}[Système de contrôle de version]
+Un \defi{système de contrôle de version} (en anglais \emph{Version Control System}, VCS)
+est un logiciel qui enregistre l'évolution d'un ensemble de fichiers au cours du temps, de façon à pouvoir
+consulter, comparer et restaurer n'importe quel état antérieur,
+et à savoir qui a modifié quoi, quand et pourquoi.
+\end{definition}
+
+Introduisons trois mots que nous utiliserons constamment :
+\begin{itemize}
+  \item un \defi{dépôt} (\emph{repository}) est la base de données où le système conserve toutes les versions
+  d'un projet ;
+  \item un \defi{commit} (on dit aussi une \emph{validation} ou un \emph{instantané}) est un point de sauvegarde
+  nommé de l'état du projet, accompagné d'un message qui explique la modification ;
+  \item l'\defi{historique} est la suite des commits, du plus ancien au plus récent.
+\end{itemize}
+
+\begin{exemple}
+Alice a ajouté une fonction à \texttt{taskflow.py} mercredi, une autre vendredi, et lundi un bogue apparaît.
+Sans contrôle de version, elle doit deviner quelle modification en est la cause.
+Avec un historique, elle peut comparer l'état de lundi à celui de mercredi, ou revenir à la version de mercredi
+le temps de comprendre. C'est exactement l'usage professionnel : \emph{retrouver l'origine d'un changement}.
+\end{exemple}
+
+%--------------------------------------------------------
+\subsection{Les problèmes résolus}
+
+Un système de contrôle de version apporte, de façon cohérente, six capacités :
+\begin{enumerate}
+  \item le \textbf{retour en arrière} : restaurer un état antérieur sans avoir gardé de copie manuelle ;
+  \item la \textbf{traçabilité} : chaque changement a un auteur, une date et un message ;
+  \item la \textbf{collaboration} : plusieurs personnes travaillent en parallèle, et le système aide à
+  combiner leurs modifications au lieu de les écraser ;
+  \item l'\textbf{expérimentation} : essayer une idée sur une ligne de développement séparée (une \emph{branche},
+  chapitre~4) sans toucher à la version qui fonctionne ;
+  \item la \textbf{sauvegarde} : l'historique est une copie complète du projet, que l'on peut dupliquer ;
+  \item l'\textbf{automatisation} : un outil externe peut réagir à chaque commit, par exemple lancer les tests
+  (chapitres~8 et~9).
+\end{enumerate}
+
+%--------------------------------------------------------
+\subsection{Évolution des systèmes de contrôle de version}
+
+On distingue habituellement trois générations.
+\begin{itemize}
+  \item \textbf{Les systèmes locaux.} Le plus simple consiste à copier ses fichiers dans des dossiers datés.
+  Des outils comme \texttt{RCS} (années 1980) automatisent cette idée sur une seule machine,
+  pour un seul utilisateur.
+  \item \textbf{Les systèmes centralisés} (\emph{Centralized Version Control Systems}, CVCS) : \texttt{CVS},
+  \texttt{Subversion}, \texttt{Perforce}. Un serveur unique conserve l'historique ;
+  les développeurs en extraient une version, la modifient et la renvoient au serveur.
+  \item \textbf{Les systèmes distribués} (\emph{Distributed Version Control Systems}, DVCS) : \Git,
+  \texttt{Mercurial}. Chaque développeur possède une copie \emph{complète} du dépôt, historique compris.
+\end{itemize}
+
+\textbf{Pourquoi Git est né.} Le noyau Linux a longtemps été développé en s'échangeant des correctifs et des archives.
+À partir de 2002, la communauté a utilisé un outil distribué propriétaire, \texttt{BitKeeper}.
+En 2005, la relation entre la communauté et l'éditeur s'est rompue, et Linus Torvalds a conçu \Git.
+Ses objectifs étaient la \emph{vitesse}, une conception \emph{simple},
+un excellent support du développement non linéaire (des milliers de branches parallèles),
+une architecture \emph{entièrement distribuée} et la capacité à gérer de très gros projets comme le noyau Linux.
+Ces choix de conception expliquent presque toutes les caractéristiques de \Git\ décrites ci-dessous.
+
+%--------------------------------------------------------
+\subsection{Systèmes centralisés et systèmes distribués}
+
+La figure~\ref{fig:git-central-distribue} oppose les deux architectures.
+Dans un système centralisé, le serveur est l'unique détenteur de l'historique.
+Dans un système distribué, \emph{chaque} poste détient l'historique complet.
+
+\figurelegende{fig_git01}{Architecture centralisée (à gauche) et distribuée (à droite).}{fig:git-central-distribue}
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{3.3cm}p{5.6cm}p{5.6cm}@{}}
+\toprule
+\textbf{Critère} & \textbf{Centralisé (CVCS)} & \textbf{Distribué (DVCS)}\\
+\midrule
+Où est l'historique ? & Sur le serveur ; les postes n'ont qu'une version extraite. & Sur chaque machine : chaque clone contient l'historique complet.\\
+Travail hors connexion & Très limité : la plupart des opérations contactent le serveur. & Presque toutes les opérations sont locales, y compris valider et consulter l'historique.\\
+Panne du serveur & Plus de collaboration ; sans sauvegarde, l'historique peut être perdu. & Le travail local continue ; chaque clone est une sauvegarde complète.\\
+Vitesse & Dépend du réseau. & Opérations locales, donc rapides.\\
+Exemples & CVS, Subversion, Perforce & Git, Mercurial\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{remarque*}
+« Distribué » ne signifie pas « sans serveur ». En pratique, une équipe désigne un dépôt de référence
+(par exemple sur \GitHub) où chacun publie son travail. Mais c'est une \emph{convention d'organisation},
+pas une contrainte technique : tous les dépôts sont de même nature.
+\end{remarque*}
+
+%--------------------------------------------------------
+\subsection{Philosophie et architecture de Git}
+
+Quatre idées structurent \Git.
+
+\subsubsection{1. Des instantanés, pas des différences}
+Beaucoup d'anciens systèmes stockent, pour chaque fichier, la liste de ses modifications successives.
+\Git\ raisonne autrement : à chaque commit, il enregistre un \defi{instantané} (\emph{snapshot}) de l'ensemble du
+projet. Pour un fichier inchangé, il ne le recopie pas : il pointe vers la version identique déjà enregistrée.
+(En interne, \Git\ compresse ensuite ses données, notamment par des différences, dans des fichiers « groupés » ;
+c'est un détail d'optimisation, invisible pour l'utilisateur, étudié au chapitre~12.)
+
+\subsubsection{2. Presque tout se fait en local}
+Comme chaque clone contient l'historique complet, consulter l'historique, comparer deux versions ou valider
+une modification ne demande aucun accès réseau. On ne communique avec un autre dépôt que pour publier
+ou récupérer du travail (chapitre~6).
+
+\subsubsection{3. L'intégrité garantie par une empreinte}
+Avant d'être stocké, tout contenu reçoit un identifiant calculé à partir de ce contenu par une fonction de hachage
+(\texttt{SHA-1}) : une \defi{empreinte} de 40 chiffres hexadécimaux. Deux contenus identiques ont la même empreinte,
+et le moindre changement produit une empreinte totalement différente. On ne peut donc pas modifier un fichier ou un
+historique à l'insu de \Git. Nous le vérifierons dans la démonstration~1 ci-dessous.
+
+\begin{remarque*}
+\texttt{SHA-1} est connue pour être théoriquement affaiblie face à des attaques par collision.
+Depuis la version 2.13, \Git\ utilise par défaut une implémentation « durcie » qui détecte les tentatives connues.
+L'usage de \texttt{SHA-1} comme identifiant d'intégrité reste donc pertinent dans le cadre de ce livre.
+\end{remarque*}
+
+\subsubsection{4. Généralement, Git ne fait qu'ajouter des données}
+Presque toutes les opérations \Git\ ajoutent des informations à la base de données plutôt que d'en supprimer.
+Une fois un travail validé par un commit, il est très difficile de le perdre. On peut donc expérimenter sans crainte,
+à condition de valider régulièrement.
+Cette propriété n'est pas absolue : les chapitres~3, 5 et~12 précisent les opérations qui peuvent détruire des données.
+
+%--------------------------------------------------------
+\subsection{Git et GitHub : deux choses différentes}
+
+C'est la confusion la plus fréquente chez les débutants.
+
+\begin{definition}[Git et GitHub]
+\Git\ est un \emph{logiciel} libre de contrôle de version distribué, qui s'exécute sur votre machine.
+\GitHub\ est un \emph{service en ligne} qui héberge des dépôts \Git\ et y ajoute des outils de collaboration
+(\emph{Issues}, \emph{Pull Requests}, \emph{GitHub Actions}, gestion des droits d'accès).
+\end{definition}
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{3.3cm}p{5.6cm}p{5.6cm}@{}}
+\toprule
+ & \textbf{Git} & \textbf{GitHub}\\
+\midrule
+Nature & Logiciel de contrôle de version (licence GNU GPL v2) & Plateforme d'hébergement et de collaboration\\
+Où ça tourne & Sur votre machine & Sur des serveurs distants, via un navigateur ou \Git\\
+Réseau nécessaire & Non, sauf pour synchroniser & Oui\\
+Apporte & Commits, branches, fusions, historique & Dépôt distant, Issues, Pull Requests, Actions, droits d'accès\\
+Alternatives & Mercurial & GitLab, Bitbucket, Gitea, Codeberg\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Un point de vocabulaire utile : une \emph{Pull Request} est un concept de \GitHub, pas de \Git.
+La figure~\ref{fig:git-github} montre la répartition des rôles :
+\Git\ suffit pour travailler seul, et \GitHub\ fournit un point de rencontre pour travailler à plusieurs.
+
+\figurelegende{fig_git03}{Git (sur chaque machine) et GitHub (service en ligne) : deux rôles distincts. Les commandes de synchronisation sont étudiées au chapitre~6.}{fig:git-github}
+
+%--------------------------------------------------------
+\subsection{Les trois états et les trois zones de Git}
+
+Voici le point le plus important de tout le chapitre : si vous le comprenez, la suite devient logique.
+
+\begin{definition}[Les trois états d'un fichier]
+Un fichier géré par \Git\ se trouve dans l'un de ces trois états :
+\begin{itemize}
+  \item \defi{modifié} (\emph{modified}) : le fichier a été changé mais n'est pas encore marqué pour le prochain commit ;
+  \item \defi{indexé} (\emph{staged}) : sa version actuelle est marquée pour faire partie du prochain commit ;
+  \item \defi{validé} (\emph{committed}) : sa version est enregistrée de façon sûre dans le dépôt local.
+\end{itemize}
+\end{definition}
+
+À ces états correspondent trois zones, représentées sur la figure~\ref{fig:git-trois-zones}.
+
+\figurelegende{fig_git02}{Les trois zones de Git, les trois états et les commandes qui font passer de l'une à l'autre (détaillées au chapitre~2).}{fig:git-trois-zones}
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{3.4cm}p{3.6cm}p{7.4cm}@{}}
+\toprule
+\textbf{Zone} & \textbf{État associé} & \textbf{Rôle}\\
+\midrule
+Répertoire de travail & modifié & Les fichiers tels que vous les voyez et les éditez : une version du projet extraite de la base de données.\\
+Zone de préparation (\emph{staging area}, ou index) & indexé & Un fichier, situé dans le dossier \texttt{.git}, qui liste ce qui fera partie du prochain commit.\\
+Dépôt (dossier \texttt{.git}) & validé & La base de données : tous les commits et les métadonnées du projet.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Le flux de travail de base s'énonce en trois phrases :
+\begin{enumerate}
+  \item vous modifiez des fichiers dans le répertoire de travail ;
+  \item vous choisissez ceux dont vous voulez garder la version actuelle et vous les ajoutez à la zone de préparation ;
+  \item vous validez : \Git\ enregistre définitivement l'instantané correspondant dans le dépôt.
+\end{enumerate}
+
+\begin{exemple}
+Alice modifie \texttt{taskflow.py} : le fichier est \emph{modifié}.
+Elle exécute \codeinline{git add taskflow.py} : il devient \emph{indexé}.
+Elle exécute \codeinline{git commit} : sa version est \emph{validée}.
+Pourquoi cette étape intermédiaire ? Parce que la zone de préparation permet de composer un commit précis,
+en y plaçant seulement une partie des modifications en cours. Ces commandes sont détaillées au chapitre~2.
+\end{exemple}
+
+%--------------------------------------------------------
+\subsection{Installer Git}
+
+Avant tout, il faut que \Git\ soit installé. Les sources officielles de téléchargement sont indiquées
+dans la bibliographie.
+
+\subsubsection{Linux}
+Sur une distribution dérivée de Debian (Debian, Ubuntu, Linux Mint), on utilise le gestionnaire de paquets \texttt{apt} :
+
+\begin{lstlisting}[style=terminal]
+$ sudo apt update
+$ sudo apt install git
+\end{lstlisting}
+
+La première commande actualise la liste des paquets disponibles ; la seconde installe \Git\ et ses dépendances
+(\codeinline{sudo} exécute la commande avec les droits d'administrateur ; elle demande votre mot de passe).
+Sur Fedora, la commande équivalente est \codeinline{sudo dnf install git} ; sur Arch Linux,
+\codeinline{sudo pacman -S git}.
+
+\subsubsection{macOS}
+Si \Git\ n'est pas installé, lancer \codeinline{git --version} dans le terminal propose d'installer les outils
+de développement d'Apple, qui contiennent \Git. On peut aussi utiliser l'installateur publié sur le site de \Git.
+
+\subsubsection{Windows}
+On télécharge l'installateur officiel \emph{Git for Windows}, qui installe \Git\ et un terminal \emph{Git Bash}.
+Toutes les commandes du livre s'y exécutent telles quelles. Si vous préférez la ligne de commande de Windows,
+\codeinline{winget install --id Git.Git -e --source winget} est une alternative courante.
+Une autre voie consiste à installer le sous-système Linux de Windows (WSL) et à suivre les instructions Linux.
+
+\begin{attention}
+\textbf{Dépendances de version.} Le livre \emph{Pro Git} indique que ses exemples fonctionnent avec toute version
+supérieure à 2.8. Dans ce livre, nous signalons chaque fonctionnalité qui exige une version précise.
+Ainsi, le réglage \codeinline{init.defaultBranch} n'existe qu'à partir de la version 2.28, et les commandes
+\codeinline{git switch} et \codeinline{git restore} (chapitres 3 et 4) à partir de la version 2.23.
+Certaines distributions Linux livrent une version plus ancienne : vérifiez la vôtre.
+\end{attention}
+
+Pour vérifier l'installation :
+
+\begin{lstlisting}[style=terminal]
+$ git --version
+git version 2.43.0
+\end{lstlisting}
+
+Cette commande affiche la version installée et ne modifie rien. Si le terminal répond « commande introuvable »,
+\Git\ n'est pas installé ou n'est pas dans le \texttt{PATH}, la liste des dossiers où l'interpréteur cherche les programmes.
+
+%--------------------------------------------------------
+\subsection{Configurer Git}
+
+Après l'installation, il faut dire à \Git\ \emph{qui vous êtes} et lui donner quelques préférences.
+Cela se fait avec la commande \codeinline{git config}, qui lit et écrit des réglages sous la forme
+\texttt{section.nom = valeur}, par exemple \texttt{user.name}.
+
+\subsubsection{Les trois niveaux de configuration}
+
+Les réglages vivent dans trois fichiers, qui correspondent à trois portées (figure~\ref{fig:git-niveaux}).
+Chaque niveau écrase le précédent : pour une même clé, la valeur du fichier du dépôt l'emporte sur celle du fichier
+de l'utilisateur, qui l'emporte à son tour sur celle du système.
+
+\figurelegende{fig_git04}{Les trois niveaux de configuration de Git et leur ordre de priorité.}{fig:git-niveaux}
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{2.4cm}p{2.7cm}p{5.1cm}p{3.6cm}@{}}
+\toprule
+\textbf{Niveau} & \textbf{Option} & \textbf{Fichier} & \textbf{Droits requis}\\
+\midrule
+Système & \codeinline{--system} & \texttt{/etc/gitconfig} (sous Linux) & administrateur\\
+Utilisateur & \codeinline{--global} & \texttt{\home/.gitconfig} ou \texttt{\home/.config/git/config} & aucun\\
+Dépôt & \codeinline{--local} & \texttt{.git/config} du dépôt courant & aucun\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Sous Windows, le fichier utilisateur est \texttt{.gitconfig} dans votre dossier personnel
+(par exemple \texttt{C:/Users/alice}). L'option \codeinline{--local} est le comportement par défaut,
+mais elle ne fonctionne qu'\emph{à l'intérieur} d'un dépôt.
+
+\subsubsection{Votre identité}
+
+La première chose à faire est de renseigner votre nom et votre adresse de courriel :
+
+\begin{lstlisting}[style=terminal]
+$ git config --global user.name "Alice Martin"
+$ git config --global user.email "alice.martin@example.com"
+\end{lstlisting}
+
+Détaillons la première commande, en suivant la démarche que nous appliquerons à toutes les commandes du livre.
+\begin{itemize}
+  \item \textbf{Ce qu'elle fait :} elle écrit la clé \texttt{name} dans la section \texttt{[user]} du fichier
+  \texttt{\home/.gitconfig}, en le créant si nécessaire.
+  \item \textbf{Ce qu'elle ne fait pas :} elle ne modifie aucun commit existant, ne contacte aucun serveur
+  et ne vous authentifie auprès d'aucun service.
+  \item \textbf{Conséquence :} chaque commit que vous créerez désormais portera ce nom et cette adresse,
+  de façon durable, car l'identité est inscrite dans le commit lui-même.
+  \item \textbf{Précaution :} le nom et l'adresse sont de simples \emph{déclarations}. N'importe qui peut écrire
+  n'importe quel nom : ce n'est pas une preuve d'identité.
+  L'authentification auprès de \GitHub\ est un autre mécanisme, traité au chapitre~6.
+\end{itemize}
+
+L'option \codeinline{--global} évite de répéter ces réglages pour chaque projet. On ne l'exécute qu'une fois par machine.
+Pour utiliser une autre identité dans un projet particulier (une adresse professionnelle, par exemple),
+on relance la commande \emph{sans} \codeinline{--global} depuis l'intérieur de ce dépôt.
+
+\subsubsection{L'éditeur de texte}
+
+Quand \Git\ a besoin que vous saisissiez un message (par exemple au moment d'un commit), il ouvre un éditeur de texte.
+Pour choisir le vôtre :
+
+\begin{lstlisting}[style=terminal]
+$ git config --global core.editor nano
+\end{lstlisting}
+
+Si vous ne configurez rien, \Git\ cherche, dans l'ordre : la variable d'environnement \texttt{GIT\_EDITOR},
+le réglage \texttt{core.editor}, puis les variables \texttt{VISUAL} et \texttt{EDITOR},
+et enfin un éditeur par défaut, souvent \texttt{vi}. Un débutant qui ne connaît pas \texttt{vi} risque alors de se retrouver
+bloqué dans un éditeur dont il ne sait pas sortir : configurez donc un éditeur familier.
+Sous Windows, il faut indiquer le chemin complet de l'exécutable de l'éditeur.
+
+\subsubsection{Le nom de la branche initiale}
+
+Par défaut, \Git\ nomme \texttt{master} la première branche d'un nouveau dépôt, et affiche un message d'avertissement
+indiquant que ce nom par défaut « est susceptible de changer ». Pour fixer le nom \texttt{main}, usuel aujourd'hui :
+
+\begin{lstlisting}[style=terminal]
+$ git config --global init.defaultBranch main
+\end{lstlisting}
+
+Ce réglage exige \Git\ 2.28 ou plus. Il n'affecte que les dépôts créés \emph{après} lui ;
+il ne renomme aucune branche existante. Le fixer explicitement évite toute surprise lors d'un changement
+de valeur par défaut dans une future version.
+
+\subsubsection{Lire et modifier les réglages}
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}p{7.7cm}p{6.8cm}@{}}
+\toprule
+\textbf{Commande} & \textbf{Effet}\\
+\midrule
+\codeinline{git config --list} & Liste tous les réglages que \Git\ trouve, tous niveaux confondus.\\
+\codeinline{git config --list --show-origin} & Idem, en indiquant le fichier d'où vient chaque valeur.\\
+\codeinline{git config user.name} & Affiche la valeur effective d'une clé.\\
+\codeinline{git config --get-all user.email} & Affiche toutes les valeurs d'une clé définie à plusieurs niveaux.\\
+\codeinline{git config --global --unset core.editor} & Supprime un réglage du fichier utilisateur.\\
+\codeinline{git config --global --edit} & Ouvre le fichier utilisateur dans votre éditeur.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Si une clé apparaît plusieurs fois dans la liste, \Git\ retient \emph{la dernière valeur lue}, c'est-à-dire celle du niveau le plus
+spécifique. La commande avec \codeinline{--show-origin} est l'outil de diagnostic à connaître :
+elle répond à la question « d'où vient cette valeur inattendue ? ».
+
+%--------------------------------------------------------
+\subsection{Premières vérifications de l'environnement}
+
+Avant d'aborder le chapitre suivant, voici la liste de contrôle minimale :
+\begin{enumerate}
+  \item \codeinline{git --version} : \Git\ est installé et la version convient (2.28 ou plus) ;
+  \item \codeinline{git config --list --show-origin} : les réglages d'identité, d'éditeur et de branche initiale apparaissent,
+  et viennent du fichier attendu ;
+  \item \codeinline{git var GIT_AUTHOR_IDENT} : \Git\ affiche l'identité qu'il utiliserait pour signer un commit,
+  sans créer de commit ;
+  \item \codeinline{git help config} : la page de manuel est accessible (\codeinline{git help <commande>}
+  ou \codeinline{git <commande> --help} fonctionnent pour toutes les commandes).
+\end{enumerate}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Démonstrations}
+
+Ces démonstrations sont à lire, puis à rejouer au clavier. Chacune indique le contexte, l'état avant,
+la commande, le résultat attendu, son interprétation et une vérification.
+
+%--------------------------------------------------------
+\subsection{Démonstration 1 : l'empreinte dépend du contenu}
+
+\textbf{Contexte.} Nous voulons voir concrètement l'idée d'empreinte (section~3).
+La commande \codeinline{git hash-object} calcule l'empreinte que \Git\ attribuerait à un contenu.
+C'est une commande de bas niveau, que l'on n'utilise pas au quotidien, mais elle rend visible le mécanisme.
+
+\textbf{État avant.} Aucun dépôt n'est nécessaire ; rien n'est écrit sur le disque (sans l'option \codeinline{-w}).
+
+\textbf{Commandes.}
+
+\begin{lstlisting}[style=terminal]
+$ echo 'test content' | git hash-object --stdin
+d670460b4b4aece5915caf5c68d12f560a9fe3e4
+$ echo 'test content.' | git hash-object --stdin
+b05784a4b7c5c1960324b9019d554630df1c7990
+$ echo 'Test content' | git hash-object --stdin
+2eec599a1130d2ff231309bb776d1989b97c6ab2
+$ printf 'test content' | git hash-object --stdin
+08cf6101416f0ce0dda3c80e627f333854c4085c
+\end{lstlisting}
+
+\textbf{Interprétation.} Le symbole \codeinline{|} (tube) envoie la sortie d'une commande vers l'entrée de la suivante ;
+l'option \codeinline{--stdin} demande à \Git\ de lire le contenu sur cette entrée.
+Ajouter un point, passer un \texttt{t} en majuscule, ou même supprimer le saut de ligne final
+(\codeinline{echo} en ajoute un, \codeinline{printf} non) donne une empreinte entièrement différente.
+
+\textbf{Vérification.} Relancez la première commande : vous obtenez la même empreinte, car le calcul est déterministe.
+Ajoutez \codeinline{| wc -c} à la fin de la première ligne : le résultat est \texttt{41},
+c'est-à-dire 40 chiffres hexadécimaux plus le saut de ligne.
+
+%--------------------------------------------------------
+\subsection{Démonstration 2 : priorité des niveaux de configuration}
+
+\textbf{Contexte.} Alice a défini son adresse au niveau utilisateur (\codeinline{--global}).
+Elle veut utiliser une autre adresse dans un projet particulier. Nous utilisons un dépôt jetable,
+créé avec \codeinline{git init}, que le chapitre~2 étudiera en détail : ici, il sert seulement
+à disposer d'un niveau « dépôt ».
+
+\textbf{État avant.}
+
+\begin{lstlisting}[style=terminal]
+$ mkdir /tmp/essai-config && cd /tmp/essai-config
+$ git init
+Initialized empty Git repository in /tmp/essai-config/.git/
+$ git config --show-origin user.email
+file:/home/alice/.gitconfig	alice.martin@example.com
+\end{lstlisting}
+
+La valeur vient du fichier utilisateur.
+
+\textbf{Commande.}
+
+\begin{lstlisting}[style=terminal]
+$ git config --local user.email "alice@taskflow.example"
+$ git config --show-origin user.email
+file:.git/config	alice@taskflow.example
+$ git config --get-all user.email
+alice.martin@example.com
+alice@taskflow.example
+$ cat .git/config
+[core]
+	repositoryformatversion = 0
+	filemode = true
+	bare = false
+	logallrefupdates = true
+[user]
+	email = alice@taskflow.example
+\end{lstlisting}
+
+\textbf{Interprétation.} La clé \texttt{user.email} existe maintenant à deux niveaux (\codeinline{--get-all} le montre).
+La valeur effective est la dernière lue, celle du dépôt. Le fichier \texttt{.git/config} contient la section \texttt{[user]}
+que nous venons d'ajouter, à côté de réglages techniques créés par \codeinline{git init}.
+Le réglage global, lui, est resté intact.
+
+\textbf{Vérification.} La commande \codeinline{git var GIT_AUTHOR_IDENT} afficherait maintenant l'adresse du dépôt.
+Pour nettoyer : \codeinline{cd} puis \codeinline{rm -rf /tmp/essai-config}.
+
+%--------------------------------------------------------
+\subsection{Démonstration 3 : la configuration est un simple fichier texte}
+
+\textbf{Contexte.} Il est rassurant de constater que \Git\ ne cache rien : les réglages globaux d'Alice sont
+dans un fichier que l'on peut lire, copier ou sauvegarder.
+
+\insertcode[gitconfig]{codes/gitconfig-alice.txt}{\textasciitilde/.gitconfig d'Alice}
+
+\textbf{Interprétation.} Le fichier suit le format « INI » : des sections entre crochets, puis des lignes
+\texttt{clé = valeur}. Les commandes \codeinline{git config --global} ne font qu'écrire dans ce fichier.
+Remarquez que \Git\ écrit \texttt{defaultBranch} avec une majuscule, alors que \codeinline{git config --list}
+affiche \texttt{init.defaultbranch} en minuscules : les noms de clés ne sont pas sensibles à la casse.
+
+\textbf{Vérification et retour en arrière.} Supprimons le réglage de l'éditeur, puis constatons qu'il n'est plus défini :
+
+\begin{lstlisting}[style=terminal]
+$ git config --global --unset core.editor
+$ git config --global --list
+user.name=Alice Martin
+user.email=alice.martin@example.com
+init.defaultbranch=main
+$ git config --get core.editor
+$ echo $?
+1
+\end{lstlisting}
+
+La commande \codeinline{git config --get} n'affiche rien pour une clé absente, et renvoie le code de sortie \texttt{1}.
+Ce code de retour est ce qu'exploite le script du TP~2. Rétablissez ensuite le réglage avec
+\codeinline{git config --global core.editor nano}.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Travaux pratiques}
+
+%--------------------------------------------------------
+\subsection{TP 1 : installer et configurer Git}
+
+\begin{tp}[Installer et configurer Git]~
+
+\tpsec{Objectif}
+Disposer d'un \Git\ fonctionnel, configuré avec l'identité d'Alice, un éditeur et la branche initiale \texttt{main},
+puis préparer le dossier du projet fil conducteur.
+
+\tpsec{Environnement et prérequis}
+Un ordinateur sous Linux (Debian ou Ubuntu pour les commandes d'installation) avec un accès administrateur
+(\codeinline{sudo}) et une connexion à Internet. Sous Windows, utilisez Git Bash après l'installation
+de \emph{Git for Windows} ; sous macOS, utilisez le terminal.
+Utilisez \emph{votre} nom et \emph{votre} adresse à la place d'Alice si vous suivez le livre pour vous-même.
+
+\tpsec{Fichiers nécessaires}
+Aucun fichier de départ. Vous créerez le dossier \texttt{\home/dev/taskflow}.
+
+\tpsec{Étapes}
+\begin{enumerate}
+  \item Ouvrez un terminal et testez si \Git\ est déjà présent : \codeinline{git --version}.
+  \item S'il répond « commande introuvable », installez-le : \codeinline{sudo apt update} puis \codeinline{sudo apt install git}.
+  \item Relancez \codeinline{git --version} et vérifiez que la version est 2.28 ou plus.
+  \item Renseignez votre identité, \textbf{en mettant le nom entre guillemets} :
+\begin{lstlisting}[style=terminal]
+$ git config --global user.name "Alice Martin"
+$ git config --global user.email "alice.martin@example.com"
+\end{lstlisting}
+  \item Choisissez un éditeur installé sur votre machine (ici \texttt{nano}) :
+        \codeinline{git config --global core.editor nano}.
+  \item Fixez la branche initiale : \codeinline{git config --global init.defaultBranch main}.
+  \item Créez le dossier du projet et vérifiez qu'il existe :
+\begin{lstlisting}[style=terminal]
+$ mkdir -p ~/dev/taskflow
+$ ls -d ~/dev/taskflow
+/home/alice/dev/taskflow
+\end{lstlisting}
+  \item Affichez la configuration et son origine : \codeinline{git config --list --show-origin}.
+\end{enumerate}
+
+\tpsec{Résultats attendus}
+À l'étape~8, quatre lignes, toutes issues du fichier \texttt{.gitconfig} de votre dossier personnel :
+
+\begin{lstlisting}[style=terminal]
+$ git config --list --show-origin
+file:/home/alice/.gitconfig	user.name=Alice Martin
+file:/home/alice/.gitconfig	user.email=alice.martin@example.com
+file:/home/alice/.gitconfig	core.editor=nano
+file:/home/alice/.gitconfig	init.defaultbranch=main
+\end{lstlisting}
+
+\tpsec{Vérifications à effectuer}
+\begin{itemize}
+  \item \codeinline{git config user.name} affiche exactement \texttt{Alice Martin} (et non \texttt{Alice} seul) ;
+  \item \codeinline{git var GIT_EDITOR} affiche l'éditeur choisi ;
+  \item \codeinline{git var GIT_AUTHOR_IDENT} affiche votre nom, votre adresse, puis un nombre (la date en secondes)
+  et le décalage horaire.
+\end{itemize}
+
+\tpsec{Erreurs possibles et résolution}
+\begin{itemize}
+  \item \texttt{git: command not found} : \Git\ n'est pas installé ; reprenez l'étape~2. Après une installation
+  sous Windows, \emph{fermez puis rouvrez} le terminal pour que le \texttt{PATH} soit mis à jour.
+  \item \texttt{Unable to locate package git} : la liste des paquets est périmée ; relancez \codeinline{sudo apt update}.
+  \item \texttt{fatal: not in a git directory} : vous avez oublié \codeinline{--global} en dehors d'un dépôt ;
+  sans cette option, \Git\ cherche le niveau « dépôt » et n'en trouve pas.
+  \item Le nom affiché est \texttt{Alice} au lieu de \texttt{Alice Martin} : les guillemets manquaient
+  (voir la section~6) ; relancez la commande avec les guillemets.
+\end{itemize}
+\end{tp}
+
+\begin{correction}
+\textbf{Étape par étape.}
+\begin{enumerate}
+  \item \codeinline{git --version} lit la version sans rien modifier. Sur une machine neuve, la réponse est
+  une erreur du type « commande introuvable ».
+  \item \codeinline{sudo apt update} actualise l'index des paquets ; \codeinline{sudo apt install git} installe \Git.
+  Les droits d'administrateur sont nécessaires car l'installation écrit dans des dossiers système.
+  \item La version affichée dépend de la distribution (ici \texttt{git version 2.43.0}).
+  Elle doit être au moins 2.28 pour \codeinline{init.defaultBranch}.
+  \item Les deux commandes créent \texttt{\home/.gitconfig} avec une section \texttt{[user]}.
+  Les guillemets sont indispensables à cause de l'espace dans « Alice Martin » : sans eux, l'interpréteur
+  découpe en deux arguments, et \Git\ n'enregistre que le premier mot.
+  \item \texttt{core.editor} fixe l'éditeur que \Git\ ouvrira pour les messages ; il doit être installé
+  (vérifiable avec \codeinline{command -v nano}).
+  \item \texttt{init.defaultBranch} fixe le nom de la première branche des futurs dépôts.
+  \item \codeinline{mkdir -p} crée le dossier et ses parents manquants, sans erreur s'il existe déjà.
+  \item \codeinline{--show-origin} préfixe chaque ligne du fichier source : c'est la preuve que les réglages
+  sont au niveau utilisateur.
+\end{enumerate}
+\textbf{Contenu final de} \texttt{\home/.gitconfig} : voir le code de la démonstration~3 (l'ordre des sections
+dépend de l'ordre des commandes).
+\end{correction}
+
+%--------------------------------------------------------
+\subsection{TP 2 : diagnostiquer son environnement avec un script}
+
+\begin{tp}[Diagnostiquer son environnement Git]~
+
+\tpsec{Objectif}
+Écrire un petit script \Bash\ qui vérifie l'environnement minimal, puis l'utiliser pour détecter une panne,
+et enfin comprendre ses limites avec \codeinline{--show-origin}.
+
+\tpsec{Environnement et prérequis}
+Le TP~1 est terminé (identité, éditeur et branche initiale configurés), dans un terminal \Bash\ (Linux, macOS, Git Bash).
+
+\tpsec{Fichiers nécessaires}
+Le script ci-dessous, à enregistrer sous le nom \texttt{verification-git.sh} dans \texttt{\home/dev}.
+
+\insertcode{codes/verification-git.sh}{verification-git.sh}
+
+\tpsec{Étapes}
+\begin{enumerate}
+  \item Créez le fichier \texttt{\home/dev/verification-git.sh} avec le contenu ci-dessus, dans votre éditeur.
+  \item Exécutez-le : \codeinline{bash verification-git.sh}, puis affichez son code de retour avec \codeinline{echo $?}.
+  \item Provoquez une panne : supprimez l'adresse de courriel avec \codeinline{git config --global --unset user.email},
+  puis relancez le script et affichez son code de retour.
+  \item Rétablissez l'adresse :
+\begin{lstlisting}[style=terminal]
+$ git config --global user.email "alice.martin@example.com"
+\end{lstlisting}
+  \item Introduisez une \emph{faute de frappe}, puis relancez le script :
+\begin{lstlisting}[style=terminal]
+$ git config --global user.email "alice.martin@exmaple.com"
+$ bash verification-git.sh
+\end{lstlisting}
+  \item Trouvez l'origine de la valeur avec \codeinline{git config --show-origin user.email}, puis corrigez-la.
+\end{enumerate}
+
+\tpsec{Résultats attendus}
+\begin{itemize}
+  \item étape~2 : quatre lignes \texttt{[OK]} et le code de retour \texttt{0} ;
+  \item étape~3 : une ligne \texttt{[ERREUR] user.email n'est pas défini.} et le code de retour \texttt{1} ;
+  \item étape~5 : le script affiche \texttt{[OK]} partout et renvoie \texttt{0}, \emph{malgré la faute de frappe}.
+\end{itemize}
+
+\tpsec{Vérifications à effectuer}
+Après l'étape~6, relancez le script puis \codeinline{git var GIT_AUTHOR_IDENT} : l'adresse affichée doit être correcte.
+
+\tpsec{Erreurs possibles et résolution}
+\begin{itemize}
+  \item \texttt{Permission denied} : exécutez le script avec \codeinline{bash verification-git.sh}
+  (qui n'exige pas le droit d'exécution) plutôt qu'avec \codeinline{./verification-git.sh}.
+  \item \texttt{No such file or directory} : vous n'êtes pas dans le dossier du script ; vérifiez avec \codeinline{pwd}.
+  \item Le script signale une erreur alors que vous avez configuré la valeur : elle est peut-être définie seulement
+  dans un dépôt ; lancez le script depuis un dossier hors dépôt, ou utilisez \codeinline{--show-origin}.
+\end{itemize}
+\end{tp}
+
+\begin{correction}
+\textbf{Lecture du script.} La commande \codeinline{command -v git} teste l'existence d'un programme.
+La boucle \codeinline{for} parcourt trois clés, et \codeinline{git config --get} renvoie la valeur effective
+(ou rien). Le test \codeinline{[ -n "$valeur" ]} signifie « la chaîne n'est pas vide ». Le script cumule un code d'état
+dans la variable \texttt{statut} et le renvoie avec \codeinline{exit}, de sorte qu'il soit utilisable par d'autres outils
+(c'est ainsi que fonctionneront les vérifications automatiques des chapitres~8 et suivants).
+
+\textbf{Sorties observées} :
+
+\begin{lstlisting}[style=terminal]
+$ bash verification-git.sh
+[OK]     Git est installé : git version 2.43.0
+[OK]     user.name = Alice Martin
+[OK]     user.email = alice.martin@example.com
+[OK]     init.defaultBranch = main
+$ echo $?
+0
+\end{lstlisting}
+
+Après la suppression de l'adresse (étape~3) :
+
+\begin{lstlisting}[style=terminal]
+$ bash verification-git.sh
+[OK]     Git est installé : git version 2.43.0
+[OK]     user.name = Alice Martin
+[ERREUR] user.email n'est pas défini.
+[OK]     init.defaultBranch = main
+$ echo $?
+1
+\end{lstlisting}
+
+\textbf{La leçon de l'étape~5.} Le script vérifie la \emph{présence} d'une valeur, pas sa \emph{justesse} :
+une adresse mal orthographiée passe le contrôle. Seule la lecture de l'origine et de la valeur
+permet de la repérer :
+
+\begin{lstlisting}[style=terminal]
+$ git config --show-origin user.email
+file:/home/alice/.gitconfig	alice.martin@exmaple.com
+$ git config --global user.email "alice.martin@example.com"
+\end{lstlisting}
+
+Un script de diagnostic détecte les pannes évidentes, jamais les erreurs de contenu.
+\end{correction}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Pièges et bonnes pratiques}
+
+Les erreurs ci-dessous sont classées par gravité croissante.
+
+\begin{pieges}
+\textbf{Erreurs sans gravité (mais coûteuses en temps).}
+\begin{itemize}
+  \item \textbf{Oublier les guillemets autour d'un nom contenant une espace.} La commande
+  \codeinline{git config --global user.name Alice Martin} ne produit \emph{aucune erreur} : elle enregistre
+  simplement \texttt{Alice} (le second mot est interprété comme un filtre de valeur, pas comme une partie du nom).
+  Vous ne le remarquerez qu'en lisant l'historique.
+  \emph{Bonne pratique :} toujours vérifier avec \codeinline{git config user.name} après un réglage.
+  \item \textbf{Utiliser sudo avec Git.} Sous \codeinline{sudo}, le dossier personnel peut être celui de
+  \texttt{root} : le réglage va dans un autre fichier que le vôtre, et des fichiers créés dans vos dépôts peuvent
+  appartenir à \texttt{root}. \emph{Bonne pratique :} \codeinline{sudo} uniquement pour installer \Git.
+  \item \textbf{Ne rien configurer.} Au premier commit, \Git\ peut refuser de continuer ou deviner une identité
+  à partir du nom de l'utilisateur et de la machine, ce qui donne un historique peu exploitable.
+  \emph{Bonne pratique :} configurer l'identité avant tout autre geste.
+\end{itemize}
+
+\textbf{Erreurs pouvant entraîner une perte de données.}
+\begin{itemize}
+  \item \textbf{Supprimer le dossier .git d'un projet.} Il contient tout l'historique : sans lui, il ne reste que le répertoire
+  de travail, sans mémoire. Aucune commande de ce chapitre n'exige de toucher à ce dossier.
+  \item \textbf{Croire que « tout est sauvegardé » parce que l'on utilise Git.} Un clone local n'est une sauvegarde que s'il
+  existe \emph{au moins une autre copie} du dépôt sur une autre machine (chapitre~6) et si les modifications ont été validées.
+  Le contenu non validé (état « modifié ») n'est protégé par rien.
+\end{itemize}
+
+\textbf{Mauvaises pratiques présentant un risque de sécurité ou de confidentialité.}
+\begin{itemize}
+  \item \textbf{Exposer son adresse personnelle.} L'adresse de \texttt{user.email} est inscrite dans chaque commit.
+  Si vous publiez le dépôt, elle devient publique. \GitHub\ propose des adresses de substitution (chapitre~6).
+  \item \textbf{Confondre identité déclarée et identité prouvée.} N'importe qui peut écrire votre nom dans un commit ;
+  seule une signature cryptographique ou l'authentification du service le prouve.
+  \item \textbf{Installer Git depuis une source douteuse.} Téléchargez-le depuis le site officiel ou le gestionnaire de paquets
+  de votre système.
+  \item \textbf{Écrire un mot de passe ou un jeton dans un fichier de configuration.} Les fichiers de configuration sont des fichiers texte
+  lisibles et facilement copiés ; les identifiants d'accès suivent des mécanismes dédiés (chapitre~6).
+\end{itemize}
+\end{pieges}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Quiz d'auto-évaluation}
+
+\begin{quiz}
+Chaque question n'a qu'une seule bonne réponse. Répondez d'abord de tête, puis lisez la correction.
+
+\begin{qcm}
+Quelle affirmation distingue le mieux un système distribué comme \Git\ d'un système centralisé ?
+\begin{choix}
+  \item L'historique est stocké uniquement sur un serveur plus puissant.
+  \item Chaque clone contient l'historique complet, ce qui permet de travailler hors connexion.
+  \item Les fichiers sont compressés plus fortement.
+  \item Il n'existe aucun dépôt de référence.
+\end{choix}
+\begin{reponse}{B}
+Dans un système distribué, chaque poste détient l'historique complet. Valider ou consulter l'historique ne demande donc aucun réseau.
+La proposition D est fausse : les équipes désignent presque toujours un dépôt de référence, mais par convention et non par contrainte technique.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+Alice exécute la commande ci-dessous. Où cette valeur est-elle enregistrée sous Linux ?
+\begin{lstlisting}[style=terminal]
+$ git config --global user.email "alice.martin@example.com"
+\end{lstlisting}
+\begin{choix}
+  \item Dans \texttt{/etc/gitconfig}.
+  \item Dans \texttt{\home/.gitconfig} (ou \texttt{\home/.config/git/config}).
+  \item Dans le fichier \texttt{.git/config} du dépôt courant.
+  \item Sur les serveurs de \GitHub.
+\end{choix}
+\begin{reponse}{B}
+L'option \codeinline{--global} correspond au niveau utilisateur. Le niveau système est obtenu avec \codeinline{--system}, le niveau dépôt avec \codeinline{--local}.
+Aucun serveur n'est contacté par \codeinline{git config}.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+Alice vient d'éditer \texttt{taskflow.py} mais n'a encore exécuté aucune commande \Git. Dans quel état est ce fichier ?
+\begin{choix}
+  \item Modifié.
+  \item Indexé.
+  \item Validé.
+  \item Poussé.
+\end{choix}
+\begin{reponse}{A}
+Un fichier changé dans le répertoire de travail est « modifié ». Il devient « indexé » après \codeinline{git add}, puis « validé » après \codeinline{git commit}.
+« Poussé » n'est pas un état de \Git\ au sens de ce chapitre : c'est le résultat d'une synchronisation avec un autre dépôt (chapitre~6).
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+\GitHub\ est indisponible pendant une heure. Que peut encore faire Alice avec son clone local ?
+\begin{choix}
+  \item Plus rien : \Git\ ne fonctionne qu'en ligne.
+  \item Consulter l'historique, créer des commits et des branches, mais pas publier son travail.
+  \item Créer des commits, mais pas consulter l'historique.
+  \item Seulement lire les fichiers du dossier de travail.
+\end{choix}
+\begin{reponse}{B}
+\Git\ est un outil local : l'historique est présent sur la machine. Seule la synchronisation avec \GitHub\ (publier ou récupérer) exige le réseau.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+On modifie un seul caractère d'un fichier, puis on recalcule l'empreinte \texttt{SHA-1} de son contenu. Que se passe-t-il ?
+\begin{choix}
+  \item L'empreinte change légèrement, seuls les derniers chiffres sont différents.
+  \item L'empreinte reste identique, car la taille du fichier est la même.
+  \item L'empreinte devient totalement différente.
+  \item \Git\ refuse de calculer l'empreinte d'un fichier modifié.
+\end{choix}
+\begin{reponse}{C}
+Une fonction de hachage produit une empreinte sans rapport apparent avec la précédente dès que le contenu change, même d'un seul caractère
+(démonstration~1). C'est ce qui rend toute altération détectable.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+Dans un dépôt, \codeinline{git config --show-origin user.email} affiche \texttt{file:.git/config alice@taskflow.example}, alors que le fichier utilisateur
+contient une autre adresse. Pourquoi ?
+\begin{choix}
+  \item Le fichier utilisateur est ignoré dès que l'on est dans un dépôt.
+  \item La valeur du niveau dépôt écrase celle du niveau utilisateur.
+  \item \Git\ choisit toujours la valeur la plus ancienne.
+  \item C'est une erreur : une clé ne peut être définie qu'à un seul niveau.
+\end{choix}
+\begin{reponse}{B}
+Chaque niveau écrase le précédent : système, puis utilisateur, puis dépôt. Une clé peut être définie à plusieurs niveaux,
+comme le montre \codeinline{--get-all}, et la dernière valeur lue (la plus spécifique) est la valeur effective.
+\end{reponse}
+\end{qcm}
+\end{quiz}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Synthèse}
+
+\begin{resume}
+\begin{itemize}
+  \item Un \textbf{système de contrôle de version} conserve l'historique d'un projet : retour en arrière, traçabilité, collaboration,
+  expérimentation, sauvegarde, automatisation.
+  \item Les systèmes \textbf{distribués} donnent à chaque poste l'historique complet ; \Git\ en est l'exemple le plus répandu.
+  \item \Git\ raisonne en \textbf{instantanés}, travaille presque entièrement \textbf{en local}, garantit l'intégrité par des
+  \textbf{empreintes} et ajoute généralement des données plutôt que d'en retirer.
+  \item \Git\ est un \textbf{logiciel local} ; \GitHub\ est un \textbf{service en ligne} qui héberge des dépôts \Git\ et ajoute des outils de collaboration.
+  \item Un fichier est \textbf{modifié}, \textbf{indexé} ou \textbf{validé}, ce qui correspond au répertoire de travail, à la zone de préparation
+  et au dépôt.
+  \item La configuration a trois niveaux (\textbf{système}, \textbf{utilisateur}, \textbf{dépôt}), chacun écrasant le précédent ;
+  l'identité (\texttt{user.name}, \texttt{user.email}) est inscrite dans chaque commit et n'est pas une preuve d'identité.
+\end{itemize}
+\end{resume}
+
+\textbf{Aide-mémoire des commandes du chapitre.}
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}p{8.4cm}p{6.1cm}@{}}
+\toprule
+\textbf{Commande} & \textbf{Rôle}\\
+\midrule
+\codeinline{git --version} & Affiche la version de \Git\ installée.\\
+\codeinline{git config --global user.name "Nom"} & Définit le nom inscrit dans vos commits (niveau utilisateur).\\
+\codeinline{git config --global user.email "adresse"} & Définit l'adresse inscrite dans vos commits.\\
+\codeinline{git config --global core.editor nano} & Choisit l'éditeur de messages.\\
+\codeinline{git config --global init.defaultBranch main} & Fixe le nom de la branche initiale (\Git\ 2.28 ou plus).\\
+\codeinline{git config --list --show-origin} & Liste les réglages avec le fichier d'origine.\\
+\codeinline{git config --global --unset clé} & Supprime un réglage du niveau utilisateur.\\
+\codeinline{git var GIT_AUTHOR_IDENT} & Affiche l'identité que \Git\ utiliserait pour un commit.\\
+\codeinline{git hash-object --stdin} & Calcule l'empreinte d'un contenu (bas niveau, démonstration).\\
+\codeinline{git help <commande>} & Ouvre la page de manuel d'une commande.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\begin{biblio}
+  \item \textbf{Pro Git} (S. Chacon, B. Straub), édition française, chapitre 1 :
+  \href{https://git-scm.com/book/fr/v2/D\%C3\%A9marrage-rapide-\%C3\%80-propos-de-la-gestion-de-version}{1.1 À propos de la gestion de version} ;
+  \href{https://git-scm.com/book/fr/v2/D\%C3\%A9marrage-rapide-Une-rapide-histoire-de-Git}{1.2 Une rapide histoire de Git} ;
+  \href{https://git-scm.com/book/fr/v2/D\%C3\%A9marrage-rapide-Rudiments-de-Git}{1.3 Rudiments de Git} ;
+  \href{https://git-scm.com/book/fr/v2/D\%C3\%A9marrage-rapide-Installation-de-Git}{1.5 Installation de Git} ;
+  \href{https://git-scm.com/book/fr/v2/D\%C3\%A9marrage-rapide-Param\%C3\%A9trage-\%C3\%A0-la-premi\%C3\%A8re-utilisation-de-Git}{1.6 Paramétrage à la première utilisation de Git}.
+  \item \href{https://git-scm.com/download/linux}{Téléchargement de Git pour Linux},
+  \href{https://git-scm.com/download/mac}{pour macOS} et
+  \href{https://git-scm.com/download/win}{pour Windows} (site officiel de Git).
+  \item \href{https://git-scm.com/docs/git-config}{Documentation officielle de \texttt{git config}} (réglages, niveaux de configuration).
+  \item \href{https://docs.github.com/fr/get-started/start-your-journey/about-github-and-git}{À propos de GitHub et de Git}, GitHub Docs.
+  \item \href{https://docs.github.com/fr/get-started/using-git/about-git}{À propos de Git}, GitHub Docs.
+\end{biblio}
+
+\finchapitre
+\end{document}

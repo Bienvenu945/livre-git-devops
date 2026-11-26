@@ -1,0 +1,14 @@
+\begin{tikzpicture}[font=\small]
+\node[zone, minimum width=2.7cm] (N) at (0,0)
+  {\textbf{Non suivi}\\[-1pt]{\footnotesize \emph{untracked}}};
+\node[zonevert, minimum width=2.7cm] (I) at (4.6,0)
+  {\textbf{Inchangé}\\[-1pt]{\footnotesize \emph{unmodified}}};
+\node[zonebleue, minimum width=2.7cm] (M) at (9.2,0)
+  {\textbf{Modifié}\\[-1pt]{\footnotesize \emph{modified}}};
+\node[zonebleue, minimum width=2.7cm, fill=bleumoyen!22] (S) at (13.8,0)
+  {\textbf{Indexé}\\[-1pt]{\footnotesize \emph{staged}}};
+\draw[lien] (N.north) to[bend left=16] node[commande, above] {git add (nouveau fichier)} (S.north);
+\draw[lien] (I.east) -- node[above, font=\scriptsize] {édition} (M.west);
+\draw[lien] (M.east) -- node[commande, above] {git add} (S.west);
+\draw[lien] (S.south) to[bend left=16] node[commande, below] {git commit} (I.south);
+\end{tikzpicture}

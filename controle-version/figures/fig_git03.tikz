@@ -1,0 +1,15 @@
+\begin{tikzpicture}[font=\small]
+\node[zonebleue, minimum width=9.8cm, minimum height=2.2cm] (GH) at (0,3.4)
+  {\textbf{GitHub} (service d'hébergement en ligne)\\[-1pt]{\footnotesize dépôt distant, Issues, Pull Requests, Actions}};
+\node[zonevert, minimum width=4.6cm, minimum height=1.6cm] (A) at (-4.1,0)
+  {\textbf{Machine d'Alice}\\[-1pt]{\footnotesize dépôt Git local complet}};
+\node[zonevert, minimum width=4.6cm, minimum height=1.6cm] (B) at (4.1,0)
+  {\textbf{Machine de Bob}\\[-1pt]{\footnotesize dépôt Git local complet}};
+\draw[lienvert] (-4.6,0.8) -- node[commande, left] {git push} (-4.6,2.3);
+\draw[lien] (-3.6,2.3) -- node[commande, right] {git fetch, git pull} (-3.6,0.8);
+\draw[lienvert] (3.6,0.8) -- node[commande, left] {git push} (3.6,2.3);
+\draw[lien] (4.6,2.3) -- node[commande, right] {git fetch, git pull} (4.6,0.8);
+\node[font=\footnotesize\itshape, text=bleunuit, align=center] at (0,-1.5)
+  {Git suffit pour travailler seul : le dépôt local contient tout l'historique.\\
+   GitHub ajoute un point de rencontre et des outils de collaboration.};
+\end{tikzpicture}
