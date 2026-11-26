@@ -5,6 +5,8 @@ on:
     branches:
       - main
       - master
+    tags:
+      - 'v*'
   pull_request:
     branches:
       - main
@@ -68,20 +70,26 @@ jobs:
           done
 
       - name: Verify generated PDFs
+        shell: bash
         run: |
+          set -euo pipefail
           test -s livre-git.pdf
-          find . -type f -name 'ch_*.pdf' -size +0c -print
-          test "$(find . -type f -name 'ch_*.pdf' -size +0c | wc -l)" -gt 0
+          mapfile -t chapter_pdfs < <(find . -type f -name 'ch_*.pdf' -size +0c | sort)
+          if [ ${#chapter_pdfs[@]} -eq 0 ]; then
+            echo "No non-empty standalone chapter PDFs found."
+            exit 1
+          fi
+          printf 'Verified book PDF and %s chapter PDFs.\n' "${#chapter_pdfs[@]}"
 
-      - name: Upload complete book PDF
+      - name: Upload complete book PDF (CI artifact)
         uses: actions/upload-artifact@v4
         with:
-          name: livre-git-complet
+          name: livre-git-pdf-ci
           path: livre-git.pdf
           if-no-files-found: error
           retention-days: 30
 
-      - name: Upload standalone chapter PDFs
+      - name: Upload standalone chapter PDFs (CI artifact)
         uses: actions/upload-artifact@v4
         with:
           name: chapitres-pdf-individuels
@@ -89,3 +97,27 @@ jobs:
             **/ch_*.pdf
           if-no-files-found: error
           retention-days: 30
+
+  release:
+    name: Publish book to GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download book PDF artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: livre-git-pdf-ci
+          path: release-assets
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG_NAME" release-assets/livre-git.pdf \
+            --title "Git, GitHub & GitHub Actions — $TAG_NAME" \
+            --generate-notes
