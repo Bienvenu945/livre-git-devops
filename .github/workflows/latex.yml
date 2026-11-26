@@ -1,0 +1,91 @@
+name: Build LaTeX Book and Chapters
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Compile book and standalone chapters
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install LaTeX toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            latexmk \
+            texlive-latex-base \
+            texlive-latex-recommended \
+            texlive-latex-extra \
+            texlive-fonts-recommended \
+            texlive-fonts-extra \
+            texlive-lang-french \
+            texlive-pictures \
+            texlive-science
+
+      - name: Compile complete book
+        run: |
+          latexmk -pdf \
+            -interaction=nonstopmode \
+            -halt-on-error \
+            -file-line-error \
+            livre-git.tex
+
+      - name: Compile each standalone chapter
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t chapters < <(find . -type f -name 'ch_*.tex' \
+            -not -path './.git/*' | sort)
+
+          if [ ${#chapters[@]} -eq 0 ]; then
+            echo "No standalone chapter files (ch_*.tex) found."
+            exit 1
+          fi
+
+          for chapter in "${chapters[@]}"; do
+            echo "::group::Compiling ${chapter}"
+            latexmk -pdf -cd \
+              -interaction=nonstopmode \
+              -halt-on-error \
+              -file-line-error \
+              "$chapter"
+            echo "::endgroup::"
+          done
+
+      - name: Verify generated PDFs
+        run: |
+          test -s livre-git.pdf
+          find . -type f -name 'ch_*.pdf' -size +0c -print
+          test "$(find . -type f -name 'ch_*.pdf' -size +0c | wc -l)" -gt 0
+
+      - name: Upload complete book PDF
+        uses: actions/upload-artifact@v4
+        with:
+          name: livre-git-complet
+          path: livre-git.pdf
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload standalone chapter PDFs
+        uses: actions/upload-artifact@v4
+        with:
+          name: chapitres-pdf-individuels
+          path: |
+            **/ch_*.pdf
+          if-no-files-found: error
+          retention-days: 30
