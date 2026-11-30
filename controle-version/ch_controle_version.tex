@@ -371,7 +371,7 @@ Dépôt & \codeinline{--local} & \texttt{.git/config} du dépôt courant & aucun
 \end{center}
 
 Sous Windows, le fichier utilisateur est \texttt{.gitconfig} dans votre dossier personnel
-(par exemple \texttt{C:/Users/alice}). L'option \codeinline{--local} est le comportement par défaut,
+(par exemple \texttt{C\string:/Users/alice}). L'option \codeinline{--local} est le comportement par défaut,
 mais elle ne fonctionne qu'\emph{à l'intérieur} d'un dépôt.
 
 \subsubsection{Votre identité}
@@ -642,10 +642,10 @@ file:/home/alice/.gitconfig	init.defaultbranch=main
 
 \tpsec{Erreurs possibles et résolution}
 \begin{itemize}
-  \item \texttt{git: command not found} : \Git\ n'est pas installé ; reprenez l'étape~2. Après une installation
+  \item \texttt{git\string: command not found} : \Git\ n'est pas installé ; reprenez l'étape~2. Après une installation
   sous Windows, \emph{fermez puis rouvrez} le terminal pour que le \texttt{PATH} soit mis à jour.
   \item \texttt{Unable to locate package git} : la liste des paquets est périmée ; relancez \codeinline{sudo apt update}.
-  \item \texttt{fatal: not in a git directory} : vous avez oublié \codeinline{--global} en dehors d'un dépôt ;
+  \item \texttt{fatal\string: not in a git directory} : vous avez oublié \codeinline{--global} en dehors d'un dépôt ;
   sans cette option, \Git\ cherche le niveau « dépôt » et n'en trouve pas.
   \item Le nom affiché est \texttt{Alice} au lieu de \texttt{Alice Martin} : les guillemets manquaient
   (voir la section~6) ; relancez la commande avec les guillemets.
@@ -690,7 +690,8 @@ Le TP~1 est terminé (identité, éditeur et branche initiale configurés), dans
 \tpsec{Fichiers nécessaires}
 Le script ci-dessous, à enregistrer sous le nom \texttt{verification-git.sh} dans \texttt{\home/dev}.
 
-\insertcode{codes/verification-git.sh}{verification-git.sh}
+\par\smallskip\noindent{\small\itshape\color{gray}Code du script : verification-git.sh}\nopagebreak
+\myinputlisting[terminal]{codes/verification-git.sh}
 
 \tpsec{Étapes}
 \begin{enumerate}
@@ -896,7 +897,7 @@ Une fonction de hachage produit une empreinte sans rapport apparent avec la pré
 \end{qcm}
 
 \begin{qcm}
-Dans un dépôt, \codeinline{git config --show-origin user.email} affiche \texttt{file:.git/config alice@taskflow.example}, alors que le fichier utilisateur
+Dans un dépôt, \codeinline{git config --show-origin user.email} affiche \texttt{file\string:.git/config alice@taskflow.example}, alors que le fichier utilisateur
 contient une autre adresse. Pourquoi ?
 \begin{choix}
   \item Le fichier utilisateur est ignoré dès que l'on est dans un dépôt.

@@ -1,0 +1,1350 @@
+\documentclass[class=report,12pt,crop=false]{standalone}
+\usepackage[screen]{../exo7book}
+
+\begin{document}
+
+%====================================================================
+\chapitre{Branches, fusion et résolution de conflits}
+%====================================================================
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Introduction}
+
+%--------------------------------------------------------
+\subsection{Le problème}
+
+Jusqu'ici, l'historique de TaskFlow est une ligne droite : chaque commit s'ajoute au précédent. Dans la vie réelle, le travail n'est pas linéaire.
+Alice développe une nouvelle fonctionnalité quand on lui signale un bogue urgent. Elle veut essayer une idée sans risquer de casser la version qui fonctionne.
+Deux personnes, ou deux idées, avancent en même temps sur les mêmes fichiers. Il faut pouvoir \emph{travailler en parallèle}, puis \emph{réunir} les résultats.
+
+Les \defi{branches} répondent à ce besoin. Elles comptent parmi les raisons du succès de \Git\ : elles sont légères, quasi instantanées, et l'on en crée sans y penser.
+La contrepartie est qu'en réunissant deux lignes de travail, il arrive que \Git\ ne sache pas lequel des deux changements garder : c'est un \emph{conflit}.
+Ce chapitre explique les branches, la fusion, et surtout comment aborder les conflits sans panique.
+
+%--------------------------------------------------------
+\subsection{Le contexte professionnel}
+
+Dans une équipe, presque tout le travail passe par des branches : une branche par fonctionnalité ou par correction, relue puis fusionnée dans la branche principale.
+Les Pull Requests de \GitHub\ (chapitre~7), l'intégration continue (chapitres~8 et~9) et les stratégies d'équipe comme Git Flow ou le \emph{trunk-based development} (chapitre~11)
+reposent toutes sur ce mécanisme. Savoir créer, fusionner et surtout \emph{réparer une fusion} est une compétence quotidienne.
+
+%--------------------------------------------------------
+\subsection{Prérequis et fil conducteur}
+
+\textbf{Prérequis.} Les chapitres~1 à~3 : le commit, son parent, \texttt{HEAD} (chapitre~2), les trois zones, \codeinline{git restore} et \codeinline{git revert} (chapitre~3).
+Le dépôt TaskFlow doit contenir les huit commits de fin du chapitre~3, avec un répertoire de travail propre.
+
+\textbf{Fil conducteur.} Alice réécrit correctement \texttt{supprimer\_tache}, volontairement abandonnée au chapitre~3, sur une branche. Elle développe ensuite deux fonctionnalités en parallèle
+(\texttt{compteur} et \texttt{statistiques}), les fusionne, et rencontre son premier conflit. À la fin du chapitre, TaskFlow compte quinze commits :
+
+\begin{lstlisting}[style=terminal]
+ea53bf3 Merge branch 'statistiques'
+994c17e Merge branch 'compteur'
+761771b Liste les fonctionnalités dans le README
+a0a516e Ajoute compter_terminees et affiche les tâches terminées
+8bf5135 Ajoute compter_taches et affiche le total
+7bc0ecc Supprime la seconde tâche dans l'exemple d'exécution
+101ff72 Ajoute supprimer_tache avec une numérotation à partir de 1
+a4b4ae8 Revert "Ajoute la suppression de tâche"
+480d493 Ajoute la suppression de tâche
+a65af5d Documente l'utilisation dans le README
+3defa7e Termine la première tâche dans l'exemple d'exécution
+a00d09e Ajoute la fonction terminer_tache
+9586678 Ignore les fichiers générés par Python
+b726b4a Ajoute la création et l'affichage des tâches
+f3a6fd4 Initialise le projet TaskFlow avec un README
+\end{lstlisting}
+
+Les empreintes sont celles d'une exécution réelle : \textbf{les vôtres seront différentes}. Les chapitres~5 et suivants partent de cet état.
+
+\textbf{Place dans le livre.} Le chapitre~5 montrera une autre manière d'intégrer des branches (le \emph{rebase}) et la réécriture de l'historique ;
+le chapitre~6 ajoutera les dépôts distants, où chacun a ses propres branches.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Objectifs pédagogiques}
+
+\begin{objectifs}
+À la fin de ce chapitre, vous saurez :
+\begin{enumerate}
+  \item \textbf{expliquer} le modèle de données de \Git\ (objets, références, \texttt{HEAD}) et pourquoi une branche n'est qu'un pointeur ;
+  \item \textbf{créer}, \textbf{lister}, \textbf{changer de} et \textbf{supprimer} des branches avec \codeinline{git branch} et \codeinline{git switch} ;
+  \item \textbf{distinguer} la fusion par avance rapide de la fusion avec commit de fusion, et \textbf{choisir} entre elles avec \codeinline{git merge} ;
+  \item \textbf{identifier} les fichiers en conflit, \textbf{résoudre} un conflit à la main et \textbf{valider} la fusion, ou l'\textbf{abandonner} proprement ;
+  \item \textbf{appliquer} les pratiques qui réduisent la fréquence des conflits dans un travail collaboratif.
+\end{enumerate}
+\end{objectifs}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Cours théorique}
+
+%--------------------------------------------------------
+\subsection{Le modèle de données de Git}
+
+Pour comprendre les branches, il faut regarder comment \Git\ range ses données. Au chapitre~2, nous avons vu les \defi{objets} qui peuplent le dossier \texttt{.git/objects} :
+les contenus de fichiers (\texttt{blob}), les arbres (\texttt{tree}, l'instantané d'un dossier) et les \texttt{commit}. Chaque objet est identifié par une empreinte \texttt{SHA-1} de 40 chiffres hexadécimaux.
+Ces objets sont \emph{immuables} : on peut en ajouter, pas en modifier.
+
+À côté des objets, \Git\ a besoin de noms lisibles pour retrouver des commits. Ce sont les \defi{références} (\emph{refs}) : de petits fichiers texte qui contiennent l'empreinte d'un commit.
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{2.8cm}p{4.4cm}p{7.2cm}@{}}
+\toprule
+\textbf{Élément} & \textbf{Où ?} & \textbf{Contenu}\\
+\midrule
+Objets & \texttt{.git/objects} & Blobs, arbres, commits : immuables, identifiés par leur empreinte.\\
+Branche & \texttt{.git/refs/heads/nom} & Un fichier contenant l'empreinte du commit le plus récent de la branche.\\
+\verb|HEAD| & \texttt{.git/HEAD} & Un fichier qui désigne la branche courante (par exemple \texttt{ref\string: refs/heads/main}).\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+%--------------------------------------------------------
+\subsection{Une branche est un pointeur}
+
+\begin{definition}[Branche]
+Une \defi{branche} est un pointeur nommé et \emph{déplaçable} vers un commit. Elle désigne le dernier commit d'une ligne de développement ;
+tous les commits qui l'ont précédé (ses parents, ses grands-parents\dots) en font partie.
+\end{definition}
+
+Rien de plus. Voici, dans un dépôt de démonstration, ce que contient réellement la branche \texttt{main} :
+
+\begin{lstlisting}[style=terminal]
+$ cat .git/refs/heads/main
+c59fe3c395c6afb1ee95e75ef47b327ab086efbf
+$ wc -c < .git/refs/heads/main
+41
+\end{lstlisting}
+
+Quarante et un octets : l'empreinte du commit (40 caractères) et un saut de ligne. Créer une branche revient à écrire un fichier de 41 octets : \emph{c'est instantané et gratuit},
+quelle que soit la taille du projet. \Git\ ne copie aucun fichier. C'est ce qui distingue \Git\ des anciens systèmes où créer une branche signifiait dupliquer l'arborescence.
+
+\textbf{Et} \texttt{HEAD} \textbf{?} C'est le pointeur qui désigne \emph{où l'on travaille}. Presque toujours, il pointe vers une branche, et non directement vers un commit :
+
+\begin{lstlisting}[style=terminal]
+$ cat .git/HEAD
+ref: refs/heads/main
+\end{lstlisting}
+
+Quand on valide un commit, \Git\ crée le commit avec pour parent le commit actuellement désigné, puis \emph{déplace la branche courante} vers le nouveau commit.
+Les autres branches ne bougent pas : c'est ainsi que les lignes de développement divergent. La figure~\ref{fig:branches-pointeur} illustre trois commits et deux branches.
+
+\figurelegende{fig_branches01}{Trois commits et deux branches : main et essai sont des pointeurs ; HEAD désigne la branche courante (essai).}{fig:branches-pointeur}
+
+%--------------------------------------------------------
+\subsection{Créer et consulter les branches : git branch}
+
+\codeinline{git branch} gère la \emph{liste} des branches (la commande pour \emph{changer} de branche est \codeinline{git switch}, section suivante).
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}p{6.2cm}p{8.3cm}@{}}
+\toprule
+\textbf{Commande} & \textbf{Effet}\\
+\midrule
+\codeinline{git branch} & Liste les branches locales ; une étoile marque la branche courante.\\
+\codeinline{git branch nom} & Crée la branche \emph{nom} au commit courant, \emph{sans} s'y déplacer.\\
+\codeinline{git branch -v} & Liste les branches avec leur dernier commit.\\
+\codeinline{git branch --merged} & Liste les branches déjà fusionnées dans la branche courante (on peut les supprimer sans risque).\\
+\codeinline{git branch --no-merged} & Liste celles qui contiennent des commits non encore fusionnés.\\
+\codeinline{git branch -m ancien nouveau} & Renomme une branche.\\
+\codeinline{git branch -d nom} & Supprime la branche si elle est entièrement fusionnée.\\
+\codeinline{git branch -D nom} & Supprime la branche même si elle ne l'est pas : \textbf{danger}.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Supprimer une branche supprime le pointeur, pas les commits.} Pour une branche fusionnée, rien n'est perdu : ses commits sont atteignables par la branche qui les a reçus.
+Pour une branche \emph{non} fusionnée, \Git\ refuse (\codeinline{-d}) et signale le risque ; avec \codeinline{-D}, les commits propres à la branche ne sont plus référencés
+(ils restent récupérables un temps grâce au reflog, chapitre~3, et la réponse de \Git\ donne l'empreinte pour recréer la branche).
+\Git\ refuse aussi de supprimer la branche sur laquelle on se trouve.
+
+\textbf{Nommer une branche.} Deux familles de règles coexistent. Les \emph{règles de \Git} sont strictes : un nom de branche ne peut pas contenir d'espace, ni certains caractères
+(\verb|~|, \verb|^|, \verb|:|, \verb|?|, \verb|*|, \verb|[|, \verb|\|), ni \verb|..|, ni commencer par un tiret. \Git\ refuse alors la création :
+
+\begin{lstlisting}[style=terminal]
+$ git branch "ma branche"
+fatal: 'ma branche' is not a valid branch name
+\end{lstlisting}
+
+Les \emph{conventions d'équipe}, elles, ne sont pas imposées par \Git : minuscules, mots séparés par des tirets, et des préfixes pour classer
+(\texttt{feature/connexion}, \texttt{fix/numero-decale}). Le caractère \texttt{/} est autorisé : il crée un sous-dossier dans \texttt{.git/refs/heads}.
+Conséquence : on ne peut pas avoir à la fois une branche \texttt{feature} et une branche \texttt{feature/connexion}, car un chemin ne peut pas être à la fois un fichier et un dossier :
+
+\begin{lstlisting}[style=terminal]
+$ git branch feature/connexion
+$ git branch feature
+fatal: cannot lock ref 'refs/heads/feature': 'refs/heads/feature/connexion' exists; cannot create 'refs/heads/feature'
+\end{lstlisting}
+
+Pour visualiser les branches, l'option la plus utile de \codeinline{git log} est \codeinline{--graph}, combinée à \codeinline{--oneline}, \codeinline{--all} (toutes les branches) et \codeinline{--decorate} (affiche les noms de branches) :
+
+\begin{lstlisting}[style=terminal]
+$ git log --oneline --graph --all --decorate
+* 7bc0ecc (HEAD -> supprimer-tache) Supprime la seconde tâche dans l'exemple d'exécution
+* 101ff72 Ajoute supprimer_tache avec une numérotation à partir de 1
+* a4b4ae8 (main) Revert "Ajoute la suppression de tâche"
+\end{lstlisting}
+
+\texttt{HEAD -> supprimer-tache} indique la branche courante ; \texttt{(main)} signale que la branche \texttt{main} est deux commits en arrière.
+
+%--------------------------------------------------------
+\subsection{Changer de branche : git switch}
+
+\begin{definition}[git switch]
+\codeinline{git switch nom} change de branche : \Git\ déplace \texttt{HEAD} vers la branche indiquée, puis met à jour la zone de préparation \emph{et} le répertoire de travail
+pour qu'ils correspondent au commit qu'elle désigne. La commande est disponible depuis \Git\ 2.23.
+\end{definition}
+
+Retenez l'essentiel : \textbf{les fichiers de votre dossier changent sur le disque}. Après un changement de branche, le contenu du répertoire de travail est celui de la nouvelle branche.
+Sur TaskFlow, \texttt{taskflow.py} contient la fonction \texttt{supprimer\_tache} sur une branche et ne la contient pas sur l'autre.
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}p{5.3cm}p{4.6cm}p{4.6cm}@{}}
+\toprule
+\textbf{Commande actuelle} & \textbf{Équivalent ancien} & \textbf{Effet}\\
+\midrule
+\codeinline{git switch nom} & \codeinline{git checkout nom} & Se place sur la branche existante.\\
+\codeinline{git switch -c nom} & \codeinline{git checkout -b nom} & Crée la branche \emph{et} s'y place (équivaut à \codeinline{git branch nom} puis \codeinline{git switch nom}).\\
+\codeinline{git switch -} & \codeinline{git checkout -} & Retourne à la branche précédente.\\
+\codeinline{git switch --detach commit} & \codeinline{git checkout commit} & Se place sur un commit, sans branche (voir ci-dessous).\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Comme pour \codeinline{git restore} au chapitre~3, \codeinline{git switch} sépare un rôle que \codeinline{git checkout} cumulait avec d'autres (restaurer des fichiers). Les deux commandes fonctionnent ; les tutoriels plus anciens utilisent \codeinline{checkout}.
+
+\textbf{Modifications locales.} Si vous avez des modifications non validées, \Git\ les emporte avec vous quand cela ne pose pas de problème. Mais il \emph{refuse} de changer de branche si cela écraserait vos modifications :
+
+\begin{lstlisting}[style=terminal]
+$ git switch essai
+error: Your local changes to the following files would be overwritten by checkout:
+	fichier.txt
+Please commit your changes or stash them before you switch branches.
+Aborting
+\end{lstlisting}
+
+La solution est de valider vos modifications d'abord (ou, hors plan de ce livre, de les mettre de côté avec \codeinline{git stash}). N'utilisez pas \codeinline{git restore} pour « débloquer » le changement de branche
+sans avoir relu ce que vous perdez (chapitre~3).
+
+\textbf{La tête détachée.} Il arrive que \texttt{HEAD} pointe directement vers un commit, et non vers une branche : c'est l'état \defi{tête détachée} (\emph{detached HEAD}).
+On y arrive avec \codeinline{git switch --detach} (ou en se plaçant sur un ancien commit avec \codeinline{checkout}).
+
+\begin{lstlisting}[style=terminal]
+$ git switch --detach HEAD~1
+HEAD is now at c59fe3c Ajoute la ligne 2
+$ git branch
+* (HEAD detached at c59fe3c)
+  essai
+  main
+\end{lstlisting}
+
+C'est utile pour \emph{regarder} un état passé ou faire un essai. Le danger est de valider des commits dans cet état : aucune branche ne les référence, et dès qu'on change de branche,
+ils ne sont plus accessibles que par le reflog. Si ce qu'on a fait mérite d'être conservé, on lui donne un nom \emph{tout de suite} :
+
+\begin{lstlisting}[style=terminal]
+$ git switch -c sauvegarde
+Switched to a new branch 'sauvegarde'
+\end{lstlisting}
+
+%--------------------------------------------------------
+\subsection{Fusionner : git merge}
+
+\begin{definition}[Fusion]
+\defi{Fusionner} une branche \emph{B} dans la branche courante \emph{A}, c'est intégrer dans \emph{A} les modifications faites sur \emph{B} depuis que les deux branches ont divergé.
+La commande est \codeinline{git merge B}, exécutée \emph{depuis la branche qui reçoit}.
+\end{definition}
+
+Deux conséquences à bien retenir. D'abord, \textbf{on se place sur la branche destinataire} avant de lancer la commande (typiquement \texttt{main}) : \codeinline{git switch main} puis \codeinline{git merge supprimer-tache}.
+Ensuite, \textbf{seule la branche courante change} : la branche fusionnée garde sa position, et reste là jusqu'à ce qu'on la supprime.
+
+\textbf{Syntaxe.}
+\begin{itemize}
+  \item \codeinline{git merge branche} : fusionne \emph{branche} dans la branche courante ;
+  \item \codeinline{git merge --no-edit branche} : accepte le message de fusion proposé, sans ouvrir l'éditeur ;
+  \item \codeinline{git merge --no-ff branche} : force la création d'un commit de fusion, même si l'avance rapide est possible ;
+  \item \codeinline{git merge --ff-only branche} : n'accepte que l'avance rapide, et échoue sinon ;
+  \item \codeinline{git merge --abort} : abandonne une fusion en cours (en conflit) et revient à l'état d'avant.
+\end{itemize}
+
+Il existe aussi \codeinline{--squash}, qui fusionne les modifications d'une branche en un seul commit ; elle est étudiée au chapitre~5.
+
+%--------------------------------------------------------
+\subsection{Les types de fusion}
+
+Selon la forme de l'historique, \Git\ fait l'une de ces trois choses (figure~\ref{fig:branches-fusions}).
+
+\figurelegende{fig_branches02}{Les deux fusions classiques : l'avance rapide, qui déplace un pointeur, et la vraie fusion, qui crée un commit de fusion à deux parents.}{fig:branches-fusions}
+
+\textbf{1. L'avance rapide (\emph{fast-forward}).} Si la branche courante n'a \emph{aucun commit propre} (elle est un ancêtre de la branche fusionnée), il n'y a rien à combiner : \Git\ déplace simplement le pointeur.
+Aucun nouveau commit n'est créé.
+
+\begin{lstlisting}[style=terminal]
+$ git merge supprimer-tache
+Updating a4b4ae8..7bc0ecc
+Fast-forward
+ taskflow.py | 6 ++++++
+ 1 file changed, 6 insertions(+)
+\end{lstlisting}
+
+\textbf{2. La vraie fusion (\emph{three-way merge}).} Si les deux branches ont chacune de nouveaux commits, \Git\ doit \emph{combiner}. Il s'appuie sur trois instantanés :
+la pointe de chaque branche, et leur \defi{base de fusion} (\emph{merge base}), le dernier ancêtre commun, que l'on obtient avec \codeinline{git merge-base}.
+Il compare chaque pointe à la base, puis applique les deux ensembles de modifications. Si les deux touchent des endroits différents, la combinaison est automatique, et \Git\ crée un \defi{commit de fusion} :
+
+\begin{lstlisting}[style=terminal]
+$ git merge --no-edit compteur
+Merge made by the 'ort' strategy.
+ taskflow.py | 6 ++++++
+ 1 file changed, 6 insertions(+)
+\end{lstlisting}
+
+La mention \texttt{'ort'} désigne la stratégie de fusion par défaut (depuis \Git\ 2.34). Le commit de fusion est un commit comme les autres, à une exception près : il a \emph{deux parents}.
+
+\begin{lstlisting}[style=terminal]
+$ git cat-file -p HEAD
+tree 2aed0c161adb5fda23ae19b298ed7ed142b88582
+parent 761771b26d66c9bf1017e30a3fc92605e257a2f2
+parent 8bf5135943c395a133496bb4f815ee2e886fd443
+author Alice Martin <alice.martin@example.com> 1794997800 +0100
+committer Alice Martin <alice.martin@example.com> 1794997800 +0100
+
+Merge branch 'compteur'
+\end{lstlisting}
+
+Le premier parent est la branche sur laquelle on se trouvait, le second la branche fusionnée. Le message par défaut est \texttt{Merge branch 'nom'}.
+
+\textbf{3. Déjà à jour.} Si tous les commits de la branche fusionnée sont déjà dans la branche courante, \Git\ répond \texttt{Already up to date.} et ne fait rien.
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{3.1cm}p{4.0cm}p{3.6cm}p{3.7cm}@{}}
+\toprule
+\textbf{Type} & \textbf{Condition} & \textbf{Nouveau commit ?} & \textbf{Historique}\\
+\midrule
+Avance rapide & La branche courante est un ancêtre de l'autre. & Non & Linéaire.\\
+Vraie fusion & Les deux branches ont divergé. & Oui (deux parents). & Se ramifie, puis se rejoint.\\
+\codeinline{--no-ff} & Comme l'avance rapide, mais imposé. & Oui. & Garde la trace de la branche.\\
+\codeinline{--ff-only} & Avance rapide uniquement. & Non, ou échec. & Linéaire.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Pourquoi} \codeinline{--no-ff} \textbf{?} L'avance rapide produit un historique linéaire, mais efface la trace du fait qu'un groupe de commits formait une \emph{branche} : on ne voit plus où elle commençait ni où elle finissait.
+Beaucoup d'équipes préfèrent conserver un commit de fusion qui matérialise l'intégration d'une fonctionnalité. À l'inverse, \codeinline{--ff-only} garantit qu'on n'ajoute jamais de commit de fusion par accident :
+si les branches ont divergé, la commande échoue en proposant de choisir une autre façon d'intégrer (\Git\ suggère le \emph{rebase}, chapitre~5).
+
+\begin{lstlisting}[style=terminal]
+$ git merge --ff-only f3
+hint: Diverging branches can't be fast-forwarded, you need to either:
+hint: 
+hint: 	git merge --no-ff
+hint: 
+hint: or:
+hint: 
+hint: 	git rebase
+hint: 
+hint: Disable this message with "git config advice.diverging false"
+fatal: Not possible to fast-forward, aborting.
+\end{lstlisting}
+
+%--------------------------------------------------------
+\subsection{Comprendre les conflits}
+
+\begin{definition}[Conflit]
+Un \defi{conflit} se produit lorsqu'une fusion demande à \Git\ de combiner deux modifications qu'il ne peut pas concilier automatiquement,
+typiquement parce que les \emph{deux branches ont changé les mêmes lignes} d'un fichier (ou que l'une a supprimé un fichier que l'autre a modifié).
+\end{definition}
+
+Trois idées clés pour dédramatiser.
+\begin{itemize}
+  \item \textbf{Un conflit n'est pas une erreur.} C'est une situation normale, qui signifie : « deux humains ont décidé de choses différentes ici ; \Git\ ne peut pas arbitrer ».
+  \item \textbf{Il n'y a conflit que si les mêmes lignes sont touchées.} Dans l'exemple de la section précédente, les branches \texttt{compteur} et \texttt{main} avaient modifié des fichiers différents (\texttt{taskflow.py} d'un côté, \texttt{README.md} de l'autre) : fusion automatique, sans conflit. Deux modifications dans le \emph{même fichier} mais à des endroits éloignés se fusionnent aussi sans problème.
+  \item \textbf{Rien n'est perdu.} Pendant un conflit, vos deux versions existent toujours. Et on peut tout abandonner avec \codeinline{git merge --abort}.
+\end{itemize}
+
+\textbf{Ce que fait Git quand il rencontre un conflit.} Il applique tout ce qu'il peut, \emph{s'arrête}, et laisse le dépôt dans un état « fusion en cours » :
+\begin{enumerate}
+  \item les modifications sans conflit sont appliquées et indexées ;
+  \item dans chaque fichier en conflit, le répertoire de travail contient les \emph{deux} versions entourées de \defi{marqueurs de conflit} ;
+  \item la zone de préparation conserve trois versions du fichier : l'ancêtre commun (étape 1), celle de la branche courante (\emph{ours}, étape 2) et celle de la branche fusionnée (\emph{theirs}, étape 3) ;
+  \item le fichier \texttt{.git/MERGE\_HEAD} mémorise le commit en cours de fusion ; aucun commit de fusion n'est encore créé.
+\end{enumerate}
+
+Voici ce qu'on voit dans le fichier en conflit (exemple minimal d'un menu, que nous reprenons en démonstration) :
+
+\begin{lstlisting}[style=texte]
+Entree : salade
+<<<<<<< HEAD
+Plat : poisson
+=======
+Plat : tofu
+>>>>>>> vegetarien
+Dessert : fruits
+\end{lstlisting}
+
+\begin{itemize}
+  \item de \verb|<<<<<<< HEAD| à \verb|=======| : la version de la \textbf{branche courante} (\emph{ours}, ici le poisson) ;
+  \item de \verb|=======| à \verb|>>>>>>> vegetarien| : la version de la \textbf{branche fusionnée} (\emph{theirs}, ici le tofu), le nom de la branche figurant sur la dernière ligne ;
+  \item les lignes en dehors des marqueurs sont communes aux deux branches : elles n'ont pas posé de problème.
+\end{itemize}
+
+\figurelegende{fig_branches03}{Les trois versions du fichier gardées par Git pendant un conflit, et le fichier avec marqueurs que l'on édite.}{fig:branches-conflit}
+
+%--------------------------------------------------------
+\subsection{Identifier les fichiers en conflit}
+
+Plusieurs signaux convergent. Voici ce que montre la fusion de la branche \texttt{statistiques} dans TaskFlow :
+
+\begin{lstlisting}[style=terminal]
+$ git merge statistiques
+Auto-merging taskflow.py
+CONFLICT (content): Merge conflict in taskflow.py
+Automatic merge failed; fix conflicts and then commit the result.
+\end{lstlisting}
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}p{7.6cm}p{6.9cm}@{}}
+\toprule
+\textbf{Commande} & \textbf{Ce qu'elle montre}\\
+\midrule
+\codeinline{git status} & La rubrique \emph{Unmerged paths} et, pour chaque fichier, \emph{both modified} (modifié par les deux côtés). En format court : \verb|UU taskflow.py|.\\
+\codeinline{git diff --name-only --diff-filter=U} & Seulement la liste des fichiers non fusionnés.\\
+\codeinline{git ls-files -u} & Les trois versions (étapes 1, 2 et 3) de chaque fichier non fusionné.\\
+\codeinline{git diff} & Les différences en conflit, dans un format combiné (\texttt{diff -{}-cc}).\\
+\codeinline{git diff --check} & Chaque marqueur de conflit oublié dans les fichiers (\emph{leftover conflict marker}).\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{lstlisting}[style=terminal]
+$ git status
+On branch main
+You have unmerged paths.
+  (fix conflicts and run "git commit")
+  (use "git merge --abort" to abort the merge)
+
+Unmerged paths:
+  (use "git add <file>..." to mark resolution)
+	both modified:   taskflow.py
+
+no changes added to commit (use "git add" and/or "git commit -a")
+$ git ls-files -u
+100644 2179e57378240c2b4b8ce1d4534b531dde11999f 1	taskflow.py
+100644 5e073821d8d8e114f1da04758047f410bea37d95 2	taskflow.py
+100644 9e615131c4db60f64913341286df7d23a13155a3 3	taskflow.py
+\end{lstlisting}
+
+Les trois lignes de \codeinline{git ls-files -u} sont les trois étapes : le dernier chiffre est le numéro d'étape (1 : base, 2 : \emph{ours}, 3 : \emph{theirs}), et l'empreinte est celle du \emph{blob} correspondant, comme au chapitre~2.
+
+%--------------------------------------------------------
+\subsection{Résoudre un conflit et valider la fusion}
+
+\textbf{La procédure.}
+\begin{enumerate}
+  \item \textbf{Ouvrir} chaque fichier en conflit (liste de la section précédente).
+  \item \textbf{Décider} pour chaque zone marquée : garder la version courante, garder l'autre, garder les deux, ou réécrire autrement. Cette décision est \emph{humaine} : \Git\ ne sait pas ce qui est juste.
+  \item \textbf{Supprimer} les marqueurs \verb|<<<<<<<|, \verb|=======| et \verb|>>>>>>>|, de façon à ne laisser que le contenu final voulu.
+  \item \textbf{Vérifier} que le résultat est correct : relancer le programme ou les tests. Un fichier sans marqueurs peut être faux.
+  \item \textbf{Indexer} le fichier avec \codeinline{git add} : c'est ainsi que l'on déclare le conflit résolu pour ce fichier.
+  \item \textbf{Valider} avec \codeinline{git commit} (le message \texttt{Merge branch 'nom'} est prérempli ; \codeinline{--no-edit} l'accepte tel quel).
+\end{enumerate}
+
+Si la résolution est correcte, \codeinline{git status} annonce \texttt{All conflicts fixed but you are still merging} : il ne reste plus qu'à valider.
+
+\textbf{Autres outils utiles.}
+\begin{itemize}
+  \item \codeinline{git merge --abort} : annule toute la fusion et rétablit le dépôt tel qu'il était avant. À utiliser dès qu'on hésite ; on peut recommencer ensuite.
+  \item \codeinline{git restore --ours fichier} ou \codeinline{git restore --theirs fichier} : remplace le fichier par \emph{l'une des deux versions entières} (celle de la branche courante, ou celle de la branche fusionnée).
+  Le fichier reste en conflit tant qu'on ne l'a pas indexé avec \codeinline{git add}.
+  \item \codeinline{git restore --merge fichier} : recrée le fichier avec marqueurs, pour reprendre la résolution du début. Dans ce cas, les marqueurs portent les étiquettes \texttt{ours} et \texttt{theirs}.
+  \item \codeinline{git config merge.conflictStyle diff3} : affiche aussi la version de l'ancêtre commun, entre \verb+|||||||+ et \verb|=======|, ce qui aide à comprendre \emph{ce que chacun a changé}.
+  \item \codeinline{git mergetool} : lance un outil graphique de fusion à trois volets, s'il est installé et configuré ; la plupart des éditeurs de code intègrent aussi leur propre interface de résolution.
+\end{itemize}
+
+\begin{lstlisting}[style=texte]
+Entree : salade
+<<<<<<< HEAD
+Plat : poisson
+|||||||
+Plat : poulet
+=======
+Plat : tofu
+>>>>>>> vegetarien
+Dessert : fruits
+\end{lstlisting}
+
+Avec ce style, on voit que le plat d'origine était le poulet, que l'une des branches l'a changé en poisson, l'autre en tofu.
+
+\begin{attention}
+\textbf{Ours et theirs.} Dans une \emph{fusion}, \emph{ours} désigne la branche sur laquelle vous êtes, \emph{theirs} celle que vous fusionnez. Cette convention s'inverse dans d'autres opérations
+(notamment le \emph{rebase}, chapitre~5) : ne la présumez pas.
+\end{attention}
+
+\begin{attention}
+\textbf{Ne jamais valider de marqueurs.} Un fichier contenant \verb|<<<<<<<| est cassé (c'est une erreur de syntaxe en Python). Avant de faire \codeinline{git add}, vérifiez avec \codeinline{git diff --check}
+que la liste des marqueurs oubliés est vide. Et testez : une fusion peut réussir ou être résolue sans qu'elle donne un programme qui marche.
+\end{attention}
+
+%--------------------------------------------------------
+\subsection{Prévenir les conflits dans un travail collaboratif}
+
+On ne supprime pas les conflits, mais on les rend rares et petits. Les causes et les parades sont presque toujours les mêmes.
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}p{5.2cm}p{9.3cm}@{}}
+\toprule
+\textbf{Cause fréquente} & \textbf{Prévention}\\
+\midrule
+Branches qui vivent trop longtemps & Découper le travail : des branches courtes, ciblées, fusionnées souvent.\\
+Branche qui s'éloigne de \texttt{main} & Intégrer régulièrement les nouveautés de \texttt{main} dans sa branche (\codeinline{git merge main}, ou le rebase du chapitre~5), pour résoudre les écarts \emph{petit à petit}.\\
+Deux personnes sur la même zone de code & Communiquer : se répartir les tâches, signaler qu'on touche à un fichier central.\\
+Reformatage massif d'un fichier & Éviter les commits qui reformatent tout le code en même temps qu'une modification ; convenir d'un formateur commun et l'appliquer séparément.\\
+Renommages et déplacements de fichiers & Les annoncer, les faire seuls dans un commit, et les fusionner rapidement.\\
+Commits trop gros & Des commits atomiques (chapitre~2) rendent les conflits plus faciles à comprendre.\\
+Revues trop lentes & Fusionner vite : un code qui attend deux semaines accumule les écarts (chapitre~7).\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Bonnes pratiques de branches.}
+\begin{itemize}
+  \item donner à chaque branche un nom qui dit son but, et la supprimer une fois fusionnée ;
+  \item ne pas valider directement sur la branche principale quand on travaille en équipe (c'est une convention, que le chapitre~11 permettra de \emph{faire respecter} par des règles de protection) ;
+  \item tester après chaque fusion, y compris quand elle s'est passée sans conflit ;
+  \item en cas de doute pendant un conflit, \codeinline{git merge --abort} puis demander à l'auteur de l'autre branche.
+\end{itemize}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Démonstrations}
+
+Les démonstrations utilisent des dépôts jetables dans \texttt{/tmp}, pour ne pas toucher à TaskFlow. Elles sont à lire puis à rejouer.
+
+%--------------------------------------------------------
+\subsection{Démonstration 1 : une branche est un pointeur}
+
+\textbf{Contexte.} Un dépôt de démonstration contient deux commits (\og Ajoute la ligne 1 \fg{} puis \og Ajoute la ligne 2 \fg). Nous voulons voir ce que \Git\ écrit quand on crée une branche, quand on change de branche et quand on valide.
+
+\textbf{État avant.}
+
+\begin{lstlisting}[style=terminal]
+$ cat .git/HEAD
+ref: refs/heads/main
+$ git rev-parse HEAD
+c59fe3c395c6afb1ee95e75ef47b327ab086efbf
+$ ls .git/refs/heads
+main
+\end{lstlisting}
+
+\textbf{Commandes et résultats.}
+
+\begin{lstlisting}[style=terminal]
+$ git branch essai
+$ ls .git/refs/heads
+essai  main
+$ cat .git/refs/heads/essai
+c59fe3c395c6afb1ee95e75ef47b327ab086efbf
+$ git log --oneline --decorate
+c59fe3c (HEAD -> main, essai) Ajoute la ligne 2
+858d3a1 Ajoute la ligne 1
+$ git switch essai
+Switched to branch 'essai'
+$ cat .git/HEAD
+ref: refs/heads/essai
+\end{lstlisting}
+
+On valide maintenant un commit sur \texttt{essai}, puis on compare les deux branches :
+
+\begin{lstlisting}[style=terminal]
+$ printf 'ligne 3 (essai)\n' >> fichier.txt
+$ git add fichier.txt && git commit -m "Ajoute la ligne 3 sur essai"
+$ git log --oneline --graph --all --decorate
+* 014d13d (HEAD -> essai) Ajoute la ligne 3 sur essai
+* c59fe3c (main) Ajoute la ligne 2
+* 858d3a1 Ajoute la ligne 1
+$ git switch main
+Switched to branch 'main'
+$ cat fichier.txt
+ligne 1
+ligne 2
+$ git switch -
+Switched to branch 'essai'
+$ cat fichier.txt
+ligne 1
+ligne 2
+ligne 3 (essai)
+\end{lstlisting}
+
+\textbf{Interprétation.} Créer \texttt{essai} a simplement ajouté un fichier contenant la même empreinte que \texttt{main}. Après le commit, seule la branche courante (\texttt{essai}) a avancé ; \texttt{main} est restée sur \texttt{c59fe3c}.
+Et à chaque \codeinline{git switch}, le contenu de \texttt{fichier.txt} a changé sur le disque.
+
+\textbf{Vérification.} \codeinline{git cat-file -t essai} répond \texttt{commit} : le nom d'une branche désigne bien un objet commit. Et \codeinline{git symbolic-ref HEAD} affiche \texttt{refs/heads/essai}.
+
+\textbf{Pour aller plus loin : l'état tête détachée et la suppression.}
+
+\begin{lstlisting}[style=terminal]
+$ git switch --detach HEAD~1
+HEAD is now at c59fe3c Ajoute la ligne 2
+$ cat .git/HEAD
+c59fe3c395c6
+$ git switch -c sauvegarde
+Switched to a new branch 'sauvegarde'
+$ git switch main
+$ git branch -d essai
+error: the branch 'essai' is not fully merged.
+If you are sure you want to delete it, run 'git branch -D essai'
+$ git branch --no-merged
+  essai
+\end{lstlisting}
+
+En tête détachée, \texttt{HEAD} contient directement l'empreinte (début de \verb|c59fe3c395c6...|) et non \texttt{ref\string: ...}. \Git\ refuse de supprimer \texttt{essai} car son commit \texttt{014d13d} n'est dans aucune autre branche :
+c'est le garde-fou de \codeinline{-d}.
+
+%--------------------------------------------------------
+\subsection{Démonstration 2 : avance rapide, commit de fusion et divergence}
+
+\textbf{Contexte.} Un dépôt contient un commit \og Ajoute a.txt \fg{} sur \texttt{main}. Une branche \texttt{f1} a deux commits d'avance (\texttt{b.txt}, \texttt{c.txt}).
+
+\textbf{A. Avance rapide.}
+
+\begin{lstlisting}[style=terminal]
+$ git log --oneline --graph --all --decorate
+* 3339333 (f1) Ajoute c.txt
+* 6d5d3ff Ajoute b.txt
+* 034306f (HEAD -> main) Ajoute a.txt
+$ git merge f1
+Updating 034306f..3339333
+Fast-forward
+ b.txt | 1 +
+ c.txt | 1 +
+ 2 files changed, 2 insertions(+)
+ create mode 100644 b.txt
+ create mode 100644 c.txt
+$ git log --oneline --graph --decorate
+* 3339333 (HEAD -> main, f1) Ajoute c.txt
+* 6d5d3ff Ajoute b.txt
+* 034306f Ajoute a.txt
+\end{lstlisting}
+
+Aucun commit n'a été créé : \texttt{main} a simplement « rattrapé » \texttt{f1}, et les deux pointeurs désignent le même commit.
+
+\textbf{B.} \codeinline{--no-ff} \textbf{: imposer un commit de fusion.} Une nouvelle branche \texttt{f2} ajoute \texttt{d.txt} :
+
+\begin{lstlisting}[style=terminal]
+$ git merge --no-ff --no-edit f2
+Merge made by the 'ort' strategy.
+ d.txt | 1 +
+ 1 file changed, 1 insertion(+)
+ create mode 100644 d.txt
+$ git log --oneline --graph --decorate
+*   72a8978 (HEAD -> main) Merge branch 'f2'
+|\  
+| * 17b414a (f2) Ajoute d.txt
+|/  
+* 3339333 (f1) Ajoute c.txt
+* 6d5d3ff Ajoute b.txt
+* 034306f Ajoute a.txt
+\end{lstlisting}
+
+Bien que l'avance rapide fût possible, un commit de fusion a été créé : le graphe garde la trace de la branche \texttt{f2}.
+
+\textbf{C. Divergence :} \codeinline{--ff-only} \textbf{échoue, la vraie fusion réussit.} On crée la branche \texttt{f3} avec \texttt{e.txt}, et l'on valide aussi un commit sur \texttt{main} (\texttt{f.txt}). Les branches ont divergé :
+
+\begin{lstlisting}[style=terminal]
+$ git log --oneline --graph --all --decorate -3
+* 47744db (HEAD -> main) Ajoute f.txt
+| * 198823a (f3) Ajoute e.txt
+|/  
+$ git merge --ff-only f3
+fatal: Not possible to fast-forward, aborting.
+$ git merge --no-edit f3
+Merge made by the 'ort' strategy.
+ e.txt | 1 +
+ 1 file changed, 1 insertion(+)
+ create mode 100644 e.txt
+$ git log -1 --format='%h %p'
+31e2d0d 47744db 198823a
+\end{lstlisting}
+
+La dernière commande affiche l'empreinte du commit de fusion puis \emph{ses deux parents} (\texttt{\%p}) : celui de \texttt{main} (\texttt{47744db}) et celui de \texttt{f3} (\texttt{198823a}).
+
+\textbf{Interprétation.} La forme de l'historique, et non la volonté de l'utilisateur, détermine ce qui est possible : avec une avance rapide on déplace un pointeur, avec une divergence on crée un commit à deux parents.
+
+\textbf{Vérification.} Relancer \codeinline{git merge f3} répond \texttt{Already up to date.}
+
+%--------------------------------------------------------
+\subsection{Démonstration 3 : un conflit, de A à Z}
+
+\textbf{Contexte.} Le fichier \texttt{menu.txt} contient trois lignes (entrée, plat, dessert). Sur \texttt{main}, le plat devient du poisson ; sur la branche \texttt{vegetarien}, il devient du tofu. Les deux commits modifient la \emph{même ligne}.
+
+\begin{lstlisting}[style=terminal]
+$ git merge vegetarien
+Auto-merging menu.txt
+CONFLICT (content): Merge conflict in menu.txt
+Automatic merge failed; fix conflicts and then commit the result.
+$ git status -s
+UU menu.txt
+$ cat menu.txt
+Entree : salade
+<<<<<<< HEAD
+Plat : poisson
+=======
+Plat : tofu
+>>>>>>> vegetarien
+Dessert : fruits
+\end{lstlisting}
+
+\textbf{Abandonner proprement.}
+
+\begin{lstlisting}[style=terminal]
+$ git merge --abort
+$ cat menu.txt
+Entree : salade
+Plat : poisson
+Dessert : fruits
+$ git status -s
+\end{lstlisting}
+
+Le dépôt est revenu à l'état d'avant la fusion, comme si rien ne s'était passé.
+
+\textbf{Choisir une version entière.}
+
+\begin{lstlisting}[style=terminal]
+$ git merge vegetarien
+$ git restore --theirs menu.txt
+$ cat menu.txt
+Entree : salade
+Plat : tofu
+Dessert : fruits
+$ git status -s
+UU menu.txt
+$ git restore --merge menu.txt
+$ cat menu.txt
+Entree : salade
+<<<<<<< ours
+Plat : poisson
+=======
+Plat : tofu
+>>>>>>> theirs
+Dessert : fruits
+$ git restore --ours menu.txt
+$ cat menu.txt
+Entree : salade
+Plat : poisson
+Dessert : fruits
+$ git status -s
+UU menu.txt
+\end{lstlisting}
+
+\codeinline{git restore --theirs} a remplacé le fichier par la version de \texttt{vegetarien} ; \codeinline{--merge} a recréé les marqueurs (avec les étiquettes \texttt{ours} et \texttt{theirs}) ;
+\codeinline{--ours} a gardé la version de \texttt{main}. Dans les trois cas, \codeinline{git status} indique \verb|UU| : \Git\ attend que l'on déclare la résolution.
+
+\textbf{Valider la résolution.} On garde ici la version \emph{poisson} (\emph{ours}) :
+
+\begin{lstlisting}[style=terminal]
+$ git add menu.txt
+$ git commit --no-edit
+[main eaca145] Merge branch 'vegetarien'
+$ git log --oneline --graph --decorate
+*   eaca145 (HEAD -> main) Merge branch 'vegetarien'
+|\  
+| * 5f5fc30 (vegetarien) Remplace le poulet par du tofu
+* | b56a7ef Remplace le poulet par du poisson
+|/  
+* fd9badc Ajoute le menu
+$ git merge vegetarien
+Already up to date.
+\end{lstlisting}
+
+\textbf{Interprétation.} Le dernier commit est une fusion à deux parents. Le fait que \codeinline{git merge vegetarien} réponde \texttt{Already up to date} est important : \Git\ considère que \emph{tous les commits} de \texttt{vegetarien} sont intégrés,
+\emph{même si} nous avons gardé la version \texttt{poisson} pour ce fichier. L'intégration se mesure par le graphe des commits, pas par le contenu : c'est notre résolution qui a décidé du contenu.
+
+\textbf{Vérification.} \codeinline{git status} indique un répertoire de travail propre, et \codeinline{git diff --check} n'affiche rien.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Travaux pratiques}
+
+%--------------------------------------------------------
+\subsection{TP 1 : une branche de fonctionnalité fusionnée par avance rapide}
+
+\begin{tp}[Une branche de fonctionnalité]~
+
+\tpsec{Objectif}
+Sur TaskFlow, développer la fonction \texttt{supprimer\_tache} sur une branche dédiée, constater que \texttt{main} reste intacte, puis fusionner par avance rapide et supprimer la branche.
+
+\tpsec{Environnement et prérequis}
+Le dépôt \texttt{\home/dev/taskflow} contient les huit commits de la fin du chapitre~3, sur \texttt{main}, avec un répertoire de travail propre (\codeinline{git status}).
+
+\tpsec{Fichiers nécessaires}
+Le fichier \texttt{taskflow.py}. Vous y ajouterez, avant le bloc \texttt{if \_\_name\_\_ == "\_\_main\_\_"\string:} et avec deux lignes vides de part et d'autre, la fonction \emph{correcte} suivante :
+
+\begin{lstlisting}[style=python]
+def supprimer_tache(numero):
+    """Supprime la tâche portant ce numéro (à partir de 1)."""
+    del taches[numero - 1]
+\end{lstlisting}
+
+\tpsec{Étapes}
+\begin{enumerate}
+  \item Affichez les branches (\codeinline{git branch}) puis le contenu de \texttt{.git/HEAD} et de \texttt{.git/refs/heads/main}.
+  \item Créez la branche et placez-vous dessus : \codeinline{git switch -c supprimer-tache}. Relancez \codeinline{git branch}, puis affichez \texttt{.git/HEAD} et le contenu de \texttt{.git/refs/heads}.
+  \item Ajoutez la fonction \texttt{supprimer\_tache} dans \texttt{taskflow.py}, regardez \codeinline{git diff}, puis validez avec le message \og Ajoute supprimer\_tache avec une numérotation à partir de 1 \fg.
+  \item Dans le bloc \texttt{if}, ajoutez la ligne \texttt{\ \ \ \ supprimer\_tache(2)} juste après \texttt{terminer\_tache(1)}. Lancez \codeinline{python3 taskflow.py} puis validez avec le message \og Supprime la seconde tâche dans l'exemple d'exécution \fg.
+  \item Affichez le graphe : \codeinline{git log --oneline --graph --all --decorate}.
+  \item Retournez sur \texttt{main} (\codeinline{git switch main}) et lancez \codeinline{python3 taskflow.py} : que se passe-t-il ? Comparez avec \codeinline{git branch -v} et \codeinline{git diff main supprimer-tache --stat}.
+  \item Fusionnez depuis \texttt{main} : \codeinline{git merge supprimer-tache}, puis relancez \codeinline{python3 taskflow.py} et \codeinline{git log --oneline --graph --decorate}.
+  \item Vérifiez que la branche est fusionnée (\codeinline{git branch --merged}), puis supprimez-la (\codeinline{git branch -d supprimer-tache}).
+\end{enumerate}
+
+\tpsec{Résultats attendus}
+\begin{raggedright}
+\begin{itemize}
+  \item étape~2 : \texttt{Switched to a new branch 'supprimer-tache'} ; \texttt{.git/HEAD} contient \texttt{ref\string: refs/heads/supprimer-tache} et \texttt{.git/refs/heads} contient deux fichiers ;
+  \item étape~3 : \texttt{1 file changed, 5 insertions(+)} ; étape~4 : \texttt{1 file changed, 1 insertion(+)} et l'exécution n'affiche plus que \texttt{1. [x] Écrire le chapitre 2} ;
+  \item étape~6 : sur \texttt{main}, \texttt{python3 taskflow.py} affiche \emph{deux} tâches (le fichier est revenu à son état d'avant) ;
+  \item étape~7 : \texttt{Fast-forward} et \texttt{1 file changed, 6 insertions(+)} ; aucun nouveau commit n'apparaît, \texttt{main} et la branche désignent le même commit ;
+  \item étape~8 : \texttt{Deleted branch supprimer-tache (was 7bc0ecc)} (l'empreinte sera différente).
+\end{itemize}
+\end{raggedright}
+
+\tpsec{Vérifications à effectuer}
+\codeinline{git status} est propre, \codeinline{git branch} ne liste plus que \texttt{main}, \codeinline{git log --oneline} affiche dix commits (deux de plus qu'au départ) et \codeinline{python3 taskflow.py} affiche une seule tâche.
+
+\tpsec{Erreurs possibles et résolution}
+\begin{raggedright}
+\begin{itemize}
+  \item \texttt{fatal\string: a branch named 'supprimer-tache' already exists} : vous avez déjà créé la branche ; utilisez \codeinline{git switch supprimer-tache}.
+  \item \texttt{error\string: Your local changes to the following files would be overwritten by checkout} : vous avez des modifications non validées en changeant de branche (étape~6) ; validez-les d'abord.
+  \item l'exécution de l'étape~6 affiche encore une seule tâche : vous êtes resté(e) sur la branche de fonctionnalité ; vérifiez avec \codeinline{git branch}.
+  \item \texttt{error\string: the branch 'supprimer-tache' is not fully merged} : la fusion de l'étape~7 n'a pas eu lieu (vous n'étiez pas sur \texttt{main}).
+  \item vous avez fusionné dans la mauvaise direction : \codeinline{git merge main} depuis la branche de fonctionnalité fait avancer la \emph{branche}, pas \texttt{main}. Retournez sur \texttt{main} et refaites l'étape~7.
+\end{itemize}
+\end{raggedright}
+\end{tp}
+
+\begin{correction}
+\textbf{Étapes 1 et 2 : deux branches, deux fichiers.}
+
+\begin{lstlisting}[style=terminal]
+$ git branch
+* main
+$ cat .git/HEAD
+ref: refs/heads/main
+$ git switch -c supprimer-tache
+Switched to a new branch 'supprimer-tache'
+$ git branch
+  main
+* supprimer-tache
+$ cat .git/HEAD
+ref: refs/heads/supprimer-tache
+$ ls .git/refs/heads
+main  supprimer-tache
+$ cat .git/refs/heads/supprimer-tache
+a4b4ae8...
+\end{lstlisting}
+
+La branche est créée au commit courant (\texttt{a4b4ae8}), \emph{sans copier aucun fichier}, et \texttt{HEAD} suit la nouvelle branche.
+
+\textbf{Étapes 3 et 4 : deux commits sur la branche.}
+
+\begin{lstlisting}[style=terminal]
+$ git diff
+diff --git a/taskflow.py b/taskflow.py
+index 79920a4..9beb841 100644
+--- a/taskflow.py
++++ b/taskflow.py
+@@ -21,6 +21,11 @@ def terminer_tache(numero):
+     taches[numero - 1]["terminee"] = True
+ 
+ 
++def supprimer_tache(numero):
++    """Supprime la tâche portant ce numéro (à partir de 1)."""
++    del taches[numero - 1]
++
++
+ if __name__ == "__main__":
+     ajouter_tache("Écrire le chapitre 2")
+     ajouter_tache("Relire le chapitre 1")
+$ git add taskflow.py && git commit -m "Ajoute supprimer_tache avec une numérotation à partir de 1"
+[supprimer-tache 101ff72] Ajoute supprimer_tache avec une numérotation à partir de 1
+ 1 file changed, 5 insertions(+)
+$ python3 taskflow.py
+1. [x] Écrire le chapitre 2
+$ git add taskflow.py && git commit -m "Supprime la seconde tâche dans l'exemple d'exécution"
+[supprimer-tache 7bc0ecc] Supprime la seconde tâche dans l'exemple d'exécution
+ 1 file changed, 1 insertion(+)
+\end{lstlisting}
+
+Contrairement au chapitre~3, la fonction utilise \verb|numero - 1| : les tâches sont numérotées à partir de 1, la liste Python à partir de 0. La tâche 2 a bien été supprimée : il ne reste que la première.
+
+\textbf{Étapes 5 et 6 :} \texttt{main} \textbf{n'a pas bougé.}
+
+\begin{lstlisting}[style=terminal]
+$ git log --oneline --graph --all --decorate -3
+* 7bc0ecc (HEAD -> supprimer-tache) Supprime la seconde tâche dans l'exemple d'exécution
+* 101ff72 Ajoute supprimer_tache avec une numérotation à partir de 1
+* a4b4ae8 (main) Revert "Ajoute la suppression de tâche"
+$ git switch main
+Switched to branch 'main'
+$ python3 taskflow.py
+1. [x] Écrire le chapitre 2
+2. [ ] Relire le chapitre 1
+$ git branch -v
+* main            a4b4ae8 Revert "Ajoute la suppression de tâche"
+  supprimer-tache 7bc0ecc Supprime la seconde tâche dans l'exemple d'exécution
+$ git diff main supprimer-tache --stat
+ taskflow.py | 6 ++++++
+ 1 file changed, 6 insertions(+)
+\end{lstlisting}
+
+En revenant sur \texttt{main}, \Git\ a remis le fichier \texttt{taskflow.py} dans l'état de ce commit : la fonction et l'appel ont disparu \emph{du disque}, et l'exécution affiche de nouveau deux tâches.
+Rien n'est perdu : tout est dans la branche.
+
+\textbf{Étapes 7 et 8 : fusion par avance rapide et nettoyage.} Comme \texttt{main} n'a aucun commit propre, \Git\ se contente de déplacer le pointeur :
+
+\begin{lstlisting}[style=terminal]
+$ git merge supprimer-tache
+Updating a4b4ae8..7bc0ecc
+Fast-forward
+ taskflow.py | 6 ++++++
+ 1 file changed, 6 insertions(+)
+$ git log --oneline --graph --decorate -3
+* 7bc0ecc (HEAD -> main, supprimer-tache) Supprime la seconde tâche dans l'exemple d'exécution
+* 101ff72 Ajoute supprimer_tache avec une numérotation à partir de 1
+* a4b4ae8 Revert "Ajoute la suppression de tâche"
+$ git branch --merged
+* main
+  supprimer-tache
+$ git branch -d supprimer-tache
+Deleted branch supprimer-tache (was 7bc0ecc).
+$ git branch
+* main
+\end{lstlisting}
+
+Aucun commit de fusion n'a été créé : les deux pointeurs désignaient le même commit, et supprimer la branche n'a supprimé que son nom.
+\end{correction}
+
+%--------------------------------------------------------
+\subsection{TP 2 : deux fonctionnalités parallèles et un conflit}
+
+\begin{tp}[Deux fonctionnalités parallèles et un conflit]~
+
+\tpsec{Objectif}
+Développer deux fonctionnalités sur deux branches, les fusionner dans \texttt{main}, rencontrer un conflit, l'inspecter, l'abandonner, puis le résoudre.
+
+\tpsec{Environnement et prérequis}
+Le TP~1 est terminé : TaskFlow contient dix commits, sur \texttt{main}, avec un répertoire de travail propre et la fonction \texttt{supprimer\_tache}.
+
+\tpsec{Fichiers nécessaires}
+Le fichier \texttt{taskflow.py} et le fichier \texttt{README.md}. Voici les ajouts, à insérer \emph{au même endroit} sur chaque branche, c'est-à-dire entre \texttt{supprimer\_tache} et le bloc \texttt{if \_\_name\_\_ == "\_\_main\_\_"\string:} pour la fonction, et juste après \texttt{lister\_taches()} pour l'affichage.
+
+Sur la branche \texttt{compteur} :
+
+\begin{lstlisting}[style=python]
+def compter_taches():
+    """Renvoie le nombre de tâches."""
+    return len(taches)
+\end{lstlisting}
+
+et, après \texttt{lister\_taches()}, la ligne : \texttt{\ \ \ \ print(f"Total \string: \{compter\_taches()\} tâche(s)")}.
+
+Sur la branche \texttt{statistiques} :
+
+\begin{lstlisting}[style=python]
+def compter_terminees():
+    """Renvoie le nombre de tâches terminées."""
+    return sum(1 for tache in taches if tache["terminee"])
+\end{lstlisting}
+
+et, après \texttt{lister\_taches()}, la ligne : \texttt{\ \ \ \ print(f"Terminées \string: \{compter\_terminees()\}")}.
+
+\tpsec{Étapes}
+\begin{enumerate}
+  \item Depuis \texttt{main}, créez les deux branches \emph{sans changer de branche} : \codeinline{git branch compteur} puis \codeinline{git branch statistiques}. Vérifiez avec \codeinline{git branch} et \codeinline{git log --oneline --decorate -3}.
+  \item Placez-vous sur \texttt{compteur} (\codeinline{git switch compteur}), ajoutez la fonction et la ligne d'affichage, lancez le programme, puis validez avec le message \og Ajoute compter\_taches et affiche le total \fg.
+  \item Placez-vous sur \texttt{statistiques}, faites les ajouts correspondants, lancez le programme, puis validez avec le message \og Ajoute compter\_terminees et affiche les tâches terminées \fg.
+  \item Retournez sur \texttt{main}. Ajoutez à la fin de \texttt{README.md} une section \texttt{Fonctionnalités} (voir la correction) et validez avec le message \og Liste les fonctionnalités dans le README \fg.
+  \item Affichez l'historique de toutes les branches : \codeinline{git log --oneline --graph --all --decorate}, puis la base de fusion : \codeinline{git merge-base main compteur}.
+  \item Fusionnez \texttt{compteur} : \codeinline{git merge --no-edit compteur}. Observez le message de \Git\ et le graphe.
+  \item Fusionnez \texttt{statistiques} : \codeinline{git merge statistiques}. Un conflit apparaît. Inspectez-le avec \codeinline{git status}, \codeinline{git diff --name-only --diff-filter=U}, \codeinline{git ls-files -u} et \codeinline{git diff --check}.
+  \item \emph{Abandonnez} : \codeinline{git merge --abort}, puis vérifiez que le dépôt est revenu à l'état d'avant (\codeinline{git status}, \codeinline{python3 taskflow.py}).
+  \item Relancez la fusion, puis résolvez le conflit en gardant \emph{les deux} fonctions et \emph{les deux} lignes d'affichage (voir la correction). Vérifiez avec \codeinline{git diff --check} et \codeinline{python3 taskflow.py}.
+  \item Indexez, validez avec \codeinline{git commit --no-edit}, puis consultez le graphe.
+  \item Supprimez les deux branches : \codeinline{git branch -d compteur statistiques}.
+\end{enumerate}
+
+\tpsec{Résultats attendus}
+\begin{raggedright}
+\begin{itemize}
+  \item étape~1 : trois branches (\texttt{compteur}, \texttt{main}, \texttt{statistiques}) qui désignent le même commit ;
+  \item étapes~2 et~3 : \texttt{1 file changed, 6 insertions(+)} sur chaque branche ; l'affichage final est \texttt{Total\string: 1 tâche(s)} sur \texttt{compteur} et \texttt{Terminées\string: 1} sur \texttt{statistiques} ;
+  \item étape~5 : trois branches divergentes ; la base de fusion de \texttt{main} et de \texttt{compteur} est le commit d'où elles sont parties ;
+  \item étape~6 : \texttt{Merge made by the 'ort' strategy.} (pas de conflit : \texttt{main} n'a modifié que le README) ;
+  \item étape~7 : \texttt{CONFLICT (content)\string: Merge conflict in taskflow.py} ; \codeinline{git status} indique \texttt{both modified} ; \codeinline{git diff --check} liste six marqueurs ;
+  \item étape~8 : dépôt propre ; le programme affiche de nouveau \texttt{Total}, sans \texttt{Terminées} ;
+  \item étape~9 : \codeinline{git diff --check} n'affiche rien ; le programme affiche \texttt{Total\string: 1 tâche(s)} puis \texttt{Terminées\string: 1} ;
+  \item étape~10 : \texttt{[main ...] Merge branch 'statistiques'}.
+\end{itemize}
+\end{raggedright}
+
+\tpsec{Vérifications à effectuer}
+\codeinline{git status} est propre, \codeinline{git branch} ne liste que \texttt{main}, \codeinline{git log --oneline} affiche quinze commits, et \texttt{taskflow.py} ne contient aucun marqueur de conflit.
+
+\tpsec{Erreurs possibles et résolution}
+\begin{raggedright}
+\begin{itemize}
+  \item aucun conflit à l'étape~7 : vous n'avez pas inséré la fonction et la ligne d'affichage \emph{au même endroit} sur les deux branches. Des ajouts à des endroits différents se fusionnent sans conflit : c'est normal, et c'est précisément ce que cherche une bonne organisation.
+  \item \texttt{error\string: Your local changes would be overwritten by merge} : des modifications non validées gênent la fusion ; validez-les ou abandonnez-les avant de fusionner.
+  \item le programme plante avec \texttt{SyntaxError} : il reste des marqueurs de conflit dans le fichier ; \codeinline{git diff --check} les liste.
+  \item vous avez indexé un fichier contenant encore des marqueurs : \codeinline{git restore --merge fichier} le recrée en conflit (ou \codeinline{git merge --abort} pour tout reprendre).
+  \item \texttt{fatal\string: You have not concluded your merge (MERGE\_HEAD exists)} : vous essayez une autre opération en plein conflit ; terminez la fusion ou abandonnez-la.
+\end{itemize}
+\end{raggedright}
+\end{tp}
+
+\begin{correction}
+\textbf{Section à ajouter à} \texttt{README.md} (état final) :
+
+\myinputlisting[texte]{codes/readme-taskflow-v3.md}
+
+\textbf{Étapes 1 à 5 : deux branches qui divergent.}
+
+\begin{lstlisting}[style=terminal]
+$ git branch compteur && git branch statistiques
+$ git branch
+  compteur
+* main
+  statistiques
+$ git switch compteur
+$ git commit -am "Ajoute compter_taches et affiche le total"
+[compteur 8bf5135] Ajoute compter_taches et affiche le total
+ 1 file changed, 6 insertions(+)
+$ python3 taskflow.py
+1. [x] Écrire le chapitre 2
+Total : 1 tâche(s)
+$ git switch statistiques
+$ git commit -am "Ajoute compter_terminees et affiche les tâches terminées"
+[statistiques a0a516e] Ajoute compter_terminees et affiche les tâches terminées
+ 1 file changed, 6 insertions(+)
+$ python3 taskflow.py
+1. [x] Écrire le chapitre 2
+Terminées : 1
+$ git switch main
+$ git commit -am "Liste les fonctionnalités dans le README"
+[main 761771b] Liste les fonctionnalités dans le README
+ 1 file changed, 4 insertions(+)
+$ git log --oneline --graph --all --decorate -5
+* 761771b (HEAD -> main) Liste les fonctionnalités dans le README
+| * a0a516e (statistiques) Ajoute compter_terminees et affiche les tâches terminées
+|/  
+| * 8bf5135 (compteur) Ajoute compter_taches et affiche le total
+|/  
+* 7bc0ecc Supprime la seconde tâche dans l'exemple d'exécution
+$ git merge-base main compteur
+7bc0ecc...
+\end{lstlisting}
+
+Les trois branches partent du même commit, \texttt{7bc0ecc}, qui est leur base de fusion. (Dans ce corrigé, \codeinline{git commit -am} remplace \codeinline{git add} puis \codeinline{git commit} pour les fichiers déjà suivis.)
+
+\textbf{Étape 6 : première fusion, sans conflit.}
+
+\begin{lstlisting}[style=terminal]
+$ git merge --no-edit compteur
+Merge made by the 'ort' strategy.
+ taskflow.py | 6 ++++++
+ 1 file changed, 6 insertions(+)
+$ git log --oneline --graph --decorate -5
+*   994c17e (HEAD -> main) Merge branch 'compteur'
+|\  
+| * 8bf5135 (compteur) Ajoute compter_taches et affiche le total
+* | 761771b Liste les fonctionnalités dans le README
+|/  
+* 7bc0ecc Supprime la seconde tâche dans l'exemple d'exécution
+\end{lstlisting}
+
+\texttt{main} avait un commit propre (le README) et \texttt{compteur} un autre (\texttt{taskflow.py}) : aucun recouvrement, donc fusion automatique avec un commit de fusion.
+
+\textbf{Étapes 7 et 8 : le conflit, puis l'abandon.}
+
+\begin{lstlisting}[style=terminal]
+$ git merge statistiques
+Auto-merging taskflow.py
+CONFLICT (content): Merge conflict in taskflow.py
+Automatic merge failed; fix conflicts and then commit the result.
+$ git status -s
+UU taskflow.py
+$ git diff --name-only --diff-filter=U
+taskflow.py
+$ git diff --check
+taskflow.py:29: leftover conflict marker
+taskflow.py:33: leftover conflict marker
+taskflow.py:37: leftover conflict marker
+taskflow.py:46: leftover conflict marker
+taskflow.py:48: leftover conflict marker
+taskflow.py:50: leftover conflict marker
+\end{lstlisting}
+
+Le fichier contient \emph{deux} zones en conflit : les fonctions (les deux branches ont inséré une fonction au même endroit) et l'affichage (les deux ont ajouté une ligne après \texttt{lister\_taches()}).
+
+\begin{lstlisting}[style=texte]
+<<<<<<< HEAD
+def compter_taches():
+    """Renvoie le nombre de tâches."""
+    return len(taches)
+=======
+def compter_terminees():
+    """Renvoie le nombre de tâches terminées."""
+    return sum(1 for tache in taches if tache["terminee"])
+>>>>>>> statistiques
+\end{lstlisting}
+
+(la seconde zone, plus courte, oppose les deux lignes \texttt{print}). Puis l'abandon :
+
+\begin{lstlisting}[style=terminal]
+$ git merge --abort
+$ git status
+On branch main
+nothing to commit, working tree clean
+$ python3 taskflow.py
+1. [x] Écrire le chapitre 2
+Total : 1 tâche(s)
+\end{lstlisting}
+
+\textbf{Étapes 9 et 10 : la résolution.} Après avoir relancé \codeinline{git merge statistiques}, on édite le fichier : pour chaque zone, on garde \emph{les deux} blocs et on supprime les trois lignes de marqueurs. Il faut aussi
+conserver deux lignes vides entre les deux fonctions, comme partout dans le fichier. Le fichier final est :
+
+\myinputlisting[python]{codes/taskflow-v4.py}
+
+\begin{lstlisting}[style=terminal]
+$ git diff --check
+$ python3 taskflow.py
+1. [x] Écrire le chapitre 2
+Total : 1 tâche(s)
+Terminées : 1
+$ git add taskflow.py
+$ git status
+On branch main
+All conflicts fixed but you are still merging.
+  (use "git commit" to conclude merge)
+
+Changes to be committed:
+	modified:   taskflow.py
+
+$ git commit --no-edit
+[main ea53bf3] Merge branch 'statistiques'
+$ git log --oneline --graph --decorate -7
+*   ea53bf3 (HEAD -> main) Merge branch 'statistiques'
+|\  
+| * a0a516e (statistiques) Ajoute compter_terminees et affiche les tâches terminées
+* |   994c17e Merge branch 'compteur'
+|\ \  
+| * | 8bf5135 (compteur) Ajoute compter_taches et affiche le total
+| |/  
+* / 761771b Liste les fonctionnalités dans le README
+|/  
+* 7bc0ecc Supprime la seconde tâche dans l'exemple d'exécution
+$ git branch -d compteur statistiques
+Deleted branch compteur (was 8bf5135).
+Deleted branch statistiques (was a0a516e).
+\end{lstlisting}
+
+L'historique montre bien \emph{deux} fusions successives, et le programme combine les deux fonctionnalités. La résolution était ici simple (garder les deux), mais n'oubliez pas qu'un conflit peut demander de choisir ou de réécrire : c'est un choix humain,
+qui s'appuie sur la compréhension du code.
+\end{correction}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Pièges et bonnes pratiques}
+
+Les erreurs ci-dessous sont classées par gravité croissante.
+
+\begin{pieges}
+\textbf{Erreurs sans gravité (mais coûteuses en temps).}
+\begin{itemize}
+  \item \textbf{Fusionner dans la mauvaise direction.} \codeinline{git merge main} depuis une branche de fonctionnalité fait avancer cette \emph{branche}, pas \texttt{main}. Avant de fusionner, vérifiez avec \codeinline{git branch} où vous êtes.
+  \item \textbf{Oublier que le disque change quand on change de branche.} Un éditeur ouvert sur un fichier peut afficher une version ancienne ; relisez après chaque \codeinline{git switch}.
+  \item \textbf{Créer une branche sans s'y placer.} \codeinline{git branch nom} ne change pas de branche : les commits suivants vont sur l'ancienne. Préférez \codeinline{git switch -c nom}.
+  \item \textbf{Paniquer devant un conflit.} Un conflit n'abîme rien : \codeinline{git merge --abort} ramène à l'état d'avant.
+  \item \textbf{Garder des branches mortes.} Une branche fusionnée qui traîne encombre la liste ; supprimez-la (\codeinline{git branch --merged} les liste).
+\end{itemize}
+
+\textbf{Erreurs pouvant entraîner une perte de données.}
+\begin{itemize}
+  \item \textbf{Valider en tête détachée} puis changer de branche : les commits ne sont plus référencés. Créez une branche immédiatement (\codeinline{git switch -c nom}) si le travail est utile.
+  \item \codeinline{git branch -D} sur une branche non fusionnée : ses commits propres perdent leur nom. Ils sont récupérables un temps par le reflog, grâce à l'empreinte que \Git\ affiche dans sa réponse, mais ne comptez pas dessus.
+  \item \textbf{Résoudre un conflit en écrasant une version sans la lire} (par exemple \codeinline{git restore --theirs} réflexe) : on perd le travail de l'autre côté de la fusion, silencieusement. Lisez toujours les deux versions.
+  \item \textbf{Utiliser} \codeinline{git restore} \textbf{ou} \codeinline{git reset --hard} \textbf{pour « débloquer » un changement de branche} sans avoir relu \codeinline{git diff} : vous perdez des modifications non validées (chapitre~3).
+\end{itemize}
+
+\textbf{Mauvaises pratiques présentant un risque de sécurité ou de qualité.}
+\begin{itemize}
+  \item \textbf{Valider des marqueurs de conflit.} Le code ne compile plus ou, pire, le fichier est lu avec les marqueurs comme du contenu (un fichier de configuration, un texte). Contrôlez avec \codeinline{git diff --check}.
+  \item \textbf{Ne pas tester après une fusion.} Deux branches qui passent les tests chacune peuvent produire, une fois fusionnées, un programme qui ne marche pas, sans qu'aucun conflit n'ait été signalé. Relancez les tests après \emph{chaque} fusion.
+  \item \textbf{Fusionner une branche sans l'avoir relue}, ou accepter la version de l'autre « pour aller plus vite » : une ligne de configuration ou de sécurité peut être écrasée sans que personne ne s'en aperçoive.
+  \item \textbf{Garder des secrets sur une branche « temporaire ».} Un secret validé sur une branche existe dans l'historique, même si la branche est supprimée ensuite (le commit reste récupérable, et s'il a été publié, ailleurs aussi).
+\end{itemize}
+\end{pieges}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Quiz d'auto-évaluation}
+
+\begin{quiz}
+Chaque question n'a qu'une seule bonne réponse. Répondez d'abord de tête, puis lisez la correction.
+
+\begin{qcm}
+Qu'est-ce qu'une branche dans \Git ?
+\begin{choix}
+  \item Une copie complète du projet, stockée dans un dossier séparé.
+  \item Un pointeur nommé vers un commit, qui avance quand on valide.
+  \item Une liste de fichiers modifiés.
+  \item Un historique indépendant de celui de \texttt{main}.
+\end{choix}
+\begin{reponse}{B}
+Une branche est un petit fichier contenant l'empreinte d'un commit. C'est pourquoi sa création est instantanée : aucune donnée n'est copiée.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+Alice est sur la branche \texttt{supprimer-tache} et exécute \codeinline{git switch main}. Que devient le contenu de \texttt{taskflow.py} sur son disque ?
+\begin{choix}
+  \item Il reste identique : seule la branche courante change.
+  \item Il est remplacé par la version du dernier commit de \texttt{main}.
+  \item Il est supprimé jusqu'au prochain changement de branche.
+  \item Il est fusionné avec la version de \texttt{main}.
+\end{choix}
+\begin{reponse}{B}
+Changer de branche met à jour la zone de préparation et le répertoire de travail pour correspondre au commit de la nouvelle branche. Les fichiers changent donc sur le disque.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+\texttt{main} n'a reçu aucun commit depuis la création de la branche \texttt{f1}, qui a deux commits d'avance. Que fait \codeinline{git merge f1} depuis \texttt{main} ?
+\begin{choix}
+  \item Elle crée un commit de fusion à deux parents.
+  \item Elle déplace simplement le pointeur \texttt{main} jusqu'au dernier commit de \texttt{f1} (avance rapide).
+  \item Elle échoue, car il y a divergence.
+  \item Elle supprime la branche \texttt{f1}.
+\end{choix}
+\begin{reponse}{B}
+Quand la branche courante est un ancêtre de la branche fusionnée, \Git\ fait une avance rapide : aucun nouveau commit n'est créé. Pour forcer un commit de fusion, il faut \codeinline{--no-ff}.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+Pendant une fusion en conflit, quelle commande ramène le dépôt exactement à l'état d'avant la fusion ?
+\begin{choix}
+  \item \codeinline{git merge --abort}
+  \item \codeinline{git restore --theirs fichier}
+  \item \codeinline{git branch -D branche}
+  \item \codeinline{git clean -f}
+\end{choix}
+\begin{reponse}{A}
+\codeinline{git merge --abort} annule la fusion en cours et rétablit le répertoire de travail et la zone de préparation d'avant. Les autres commandes ne défont pas la fusion ou détruisent des données.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+Dans un fichier en conflit, que contient la partie située entre \verb|<<<<<<< HEAD| et \verb|=======| ?
+\begin{choix}
+  \item La version de la branche que l'on fusionne.
+  \item La version de l'ancêtre commun.
+  \item La version de la branche courante (celle sur laquelle on se trouve).
+  \item Les lignes supprimées par la fusion.
+\end{choix}
+\begin{reponse}{C}
+Entre \verb|<<<<<<< HEAD| et \verb|=======| se trouve la version de la branche courante (\emph{ours}) ; après \verb|=======| et jusqu'à \verb|>>>>>>>| se trouve celle de la branche fusionnée (\emph{theirs}). L'ancêtre n'apparaît qu'avec le style \texttt{diff3}.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+Après avoir édité le fichier pour supprimer les marqueurs, comment déclare-t-on le conflit résolu ?
+\begin{choix}
+  \item En relançant \codeinline{git merge}.
+  \item En indexant le fichier avec \codeinline{git add}, puis en validant avec \codeinline{git commit}.
+  \item En supprimant le dossier \texttt{.git}.
+  \item En exécutant \codeinline{git reset --hard}.
+\end{choix}
+\begin{reponse}{B}
+\codeinline{git add} marque le fichier comme résolu ; quand tous les fichiers le sont, \codeinline{git commit} conclut la fusion. \codeinline{git reset --hard} détruirait le travail de résolution.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+Alice crée une branche \texttt{feature} alors qu'une branche \texttt{feature/connexion} existe déjà. Que se passe-t-il ?
+\begin{choix}
+  \item \Git\ crée la branche normalement.
+  \item \Git\ échoue : \texttt{refs/heads/feature} ne peut pas être à la fois un fichier et un dossier.
+  \item \Git\ supprime \texttt{feature/connexion}.
+  \item \Git\ fusionne les deux branches.
+\end{choix}
+\begin{reponse}{B}
+Les branches sont des fichiers de \texttt{.git/refs/heads}. Une branche \texttt{feature/connexion} crée un dossier \texttt{feature} : un fichier du même nom ne peut pas coexister.
+\end{reponse}
+\end{qcm}
+\end{quiz}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Synthèse}
+
+\begin{resume}
+\begin{itemize}
+  \item Un \textbf{objet} est immuable et identifié par son empreinte ; une \textbf{branche} est un fichier qui contient l'empreinte d'un commit, \texttt{HEAD} désigne la branche courante.
+  \item Créer une branche est \textbf{instantané} (41 octets) ; \codeinline{git branch} gère la liste, \codeinline{git switch} change de branche et met à jour les fichiers du disque.
+  \item \codeinline{git merge branche} s'exécute \emph{depuis la branche qui reçoit}. Il fait une \textbf{avance rapide} si possible (un pointeur déplacé), sinon une \textbf{vraie fusion} avec un commit à deux parents.
+  \item \codeinline{--no-ff} impose un commit de fusion ; \codeinline{--ff-only} refuse tout sauf l'avance rapide ; \codeinline{git merge --abort} annule une fusion en cours.
+  \item Un \textbf{conflit} survient quand les mêmes lignes sont modifiées des deux côtés. \Git\ s'arrête, insère des \textbf{marqueurs} et conserve trois versions (base, \emph{ours}, \emph{theirs}).
+  \item On résout en \textbf{éditant}, en \textbf{testant}, en \textbf{indexant} (\codeinline{git add}) puis en \textbf{validant} (\codeinline{git commit}).
+  \item Pour limiter les conflits : branches courtes, intégration fréquente, communication, commits atomiques, pas de reformatage massif.
+  \item Tester \emph{après chaque fusion}, même sans conflit.
+\end{itemize}
+\end{resume}
+
+\textbf{Aide-mémoire des commandes du chapitre.}
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}p{8.5cm}p{6.4cm}@{}}
+\toprule
+\textbf{Commande} & \textbf{Rôle}\\
+\midrule
+\codeinline{git branch} et \codeinline{git branch -v} & Liste les branches (avec leur dernier commit).\\
+\codeinline{git branch nom} & Crée une branche sans s'y placer.\\
+\codeinline{git switch nom} & Se place sur une branche existante.\\
+\codeinline{git switch -c nom} & Crée une branche et s'y place.\\
+\codeinline{git switch -} & Retourne à la branche précédente.\\
+\codeinline{git branch --merged} et \codeinline{--no-merged} & Liste les branches fusionnées ou non.\\
+\codeinline{git branch -d nom} et \codeinline{git branch -D nom} & Supprime une branche fusionnée ; supprime de force.\\
+\codeinline{git merge branche} & Fusionne dans la branche courante.\\
+\codeinline{git merge --no-ff} et \codeinline{--ff-only} & Impose un commit de fusion ; refuse hors avance rapide.\\
+\codeinline{git merge --abort} & Abandonne une fusion en conflit.\\
+\codeinline{git merge-base A B} & Affiche le dernier ancêtre commun de deux commits.\\
+\codeinline{git log --oneline --graph --all --decorate} & Affiche le graphe de toutes les branches.\\
+\codeinline{git diff --check} & Détecte les marqueurs de conflit oubliés.\\
+\codeinline{git restore --ours} \emph{ou} \codeinline{--theirs} & Prend une version entière pendant un conflit.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\begin{biblio}
+  \item \textbf{Pro Git} (S. Chacon, B. Straub), édition française :
+  \href{https://git-scm.com/book/fr/v2/Les-branches-avec-Git-Les-branches-en-bref}{3.1 Les branches en bref} ;
+  \href{https://git-scm.com/book/fr/v2/Les-branches-avec-Git-Branches-et-fusions\%C2\%A0\%3A-les-bases}{3.2 Branches et fusions : les bases} ;
+  \href{https://git-scm.com/book/fr/v2/Les-branches-avec-Git-Gestion-des-branches}{3.3 Gestion des branches} ;
+  \href{https://git-scm.com/book/fr/v2/Les-tripes-de-Git-Les-objets-de-Git}{10.2 Les objets de Git} ;
+  \href{https://git-scm.com/book/fr/v2/Les-tripes-de-Git-R\%C3\%A9f\%C3\%A9rences-Git}{10.3 Références Git} ;
+  \href{https://git-scm.com/book/fr/v2/Utilitaires-Git-Fusion-avanc\%C3\%A9e}{7.8 Fusion avancée}.
+  \item Documentation officielle de Git :
+  \href{https://git-scm.com/docs/git-branch}{git-branch},
+  \href{https://git-scm.com/docs/git-switch}{git-switch},
+  \href{https://git-scm.com/docs/git-checkout}{git-checkout},
+  \href{https://git-scm.com/docs/git-merge}{git-merge},
+  \href{https://git-scm.com/docs/git-merge-base}{git-merge-base},
+  \href{https://git-scm.com/docs/git-restore}{git-restore},
+  \href{https://git-scm.com/docs/git-ls-files}{git-ls-files} et
+  \href{https://git-scm.com/docs/git-symbolic-ref}{git-symbolic-ref}.
+\end{biblio}
+
+\finchapitre
+\end{document}

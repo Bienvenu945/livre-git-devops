@@ -1,0 +1,33 @@
+\begin{tikzpicture}[font=\small]
+% --- Panneau du haut : avance rapide -----------------------------
+\node[titrepanneau, anchor=west] at (-0.6,6.6) {Avance rapide (fast-forward) : main rattrape f1, sans nouveau commit};
+\foreach \i/\lb in {1/A, 2/B, 3/C, 4/D}{
+  \node[commit, minimum size=8mm] (P\i) at ({(\i-1)*2.6},5.0) {\lb};
+}
+\draw[lien] (P2) -- (P1);
+\draw[lien] (P3) -- (P2);
+\draw[lien] (P4) -- (P3);
+\node[commande, draw=gray, text=gray, rounded corners=2pt, inner sep=3pt] (PM0) at (2.6,6.0) {main (avant)};
+\draw[lien, dashed, gray] (PM0) -- (P2);
+\node[commande, draw=vertgit, fill=vertgit!15, rounded corners=2pt, inner sep=3pt] (PM1) at (7.8,6.0) {main (après)};
+\draw[lienvert] (PM1) -- (P4);
+\node[commande, draw=bleumoyen, rounded corners=2pt, inner sep=3pt] (PF) at (7.8,3.9) {f1};
+\draw[lien] (PF) -- (P4);
+% --- Panneau du bas : vraie fusion -------------------------------
+\node[titrepanneau, anchor=west] at (-0.6,2.1) {Vraie fusion : un commit de fusion à deux parents};
+\node[commit, minimum size=8mm] (Q1) at (0,0) {A};
+\node[commit, minimum size=8mm] (Q2) at (2.6,0) {B};
+\node[commit, minimum size=8mm] (Q3) at (5.2,0.9) {C};
+\node[commit, minimum size=8mm] (Q4) at (5.2,-0.9) {D};
+\node[commit, minimum size=8mm, draw=vertgit, fill=vertgit!15] (Q5) at (7.8,0) {M};
+\draw[lien] (Q2) -- (Q1);
+\draw[lien] (Q3) -- (Q2);
+\draw[lien] (Q4) -- (Q2);
+\draw[lienvert] (Q5) -- (Q3);
+\draw[lienvert] (Q5) -- (Q4);
+\node[commande, draw=vertgit, fill=vertgit!15, rounded corners=2pt, inner sep=3pt] (QM) at (9.6,0) {main};
+\draw[lienvert] (QM) -- (Q5);
+\node[commande, draw=bleumoyen, rounded corners=2pt, inner sep=3pt] (QF) at (7.0,-1.9) {f3};
+\draw[lien] (QF) -- (Q4);
+\node[font=\scriptsize\itshape, text=bleumoyen, align=left, anchor=west] at (10.6,0) {B = base de fusion\\M a deux parents\\(C et D)};
+\end{tikzpicture}

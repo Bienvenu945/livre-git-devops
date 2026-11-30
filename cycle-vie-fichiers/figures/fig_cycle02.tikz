@@ -19,4 +19,3 @@
    Termine la première tâche dans l'exemple d'exécution};
 \draw[dashed, bleumoyen] (C5.south) -- ++(0,-0.4) -| ($(DET.north east)+(-0.5,0)$);
 \end{tikzpicture}
- 

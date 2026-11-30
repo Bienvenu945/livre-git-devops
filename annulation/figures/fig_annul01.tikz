@@ -1,12 +1,12 @@
 \begin{tikzpicture}[font=\small]
-\node[zonevert, minimum width=3.3cm, minimum height=1.8cm] (H) at (0,0)
+\node[zonevert, minimum width=3.1cm, minimum height=1.8cm] (H) at (0,0)
   {\textbf{Dernier commit}\\[-1pt]{\footnotesize (\texttt{HEAD})}};
-\node[zonebleue, minimum width=3.3cm, minimum height=1.8cm] (I) at (6.5,0)
+\node[zonebleue, minimum width=3.1cm, minimum height=1.8cm] (I) at (7.2,0)
   {\textbf{Zone de}\\[-1pt]\textbf{préparation}};
-\node[zone, minimum width=3.3cm, minimum height=1.8cm] (T) at (13,0)
+\node[zone, minimum width=3.1cm, minimum height=1.8cm] (T) at (14.4,0)
   {\textbf{Répertoire}\\[-1pt]\textbf{de travail}};
 \draw[lien] (H.east) -- node[commande, align=center] {git restore\\-{}-staged f} (I.west);
 \draw[lien] (I.east) -- node[commande, align=center] {git restore f} (T.west);
-\node[font=\scriptsize\itshape, text=rougealerte, align=center] at (9.75,-0.95) {écrase vos\\modifications};
-\draw[lien, dashed] (H.south) to[bend right=24] node[commande, align=center] {git restore -{}-source=HEAD\\-{}-staged -{}-worktree f} (T.south);
+\node[font=\scriptsize\itshape, text=rougealerte] at (10.8,0.55) {écrase vos modifications};
+\draw[lien, dashed] (H.south) to[bend right=22] node[commande, align=center] {git restore -{}-source=HEAD\\-{}-staged -{}-worktree f} (T.south);
 \end{tikzpicture}
