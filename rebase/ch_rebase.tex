@@ -1,0 +1,1152 @@
+\documentclass[class=report,12pt,crop=false]{standalone}
+\usepackage[screen]{../exo7book}
+
+\begin{document}
+
+%====================================================================
+\chapitre{Réécriture de l'historique : rebase, merge et squash}
+%====================================================================
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Introduction}
+
+%--------------------------------------------------------
+\subsection{Le problème}
+
+À la fin du chapitre~4, l'historique de TaskFlow contient des commits de fusion qui ramifient le graphe. Dans un projet plus actif, il en irait de même de commits de travail en cours
+(\og wip \fg, \og fix typo \fg, \og ça marche \fg) que l'on n'a aucune envie de montrer à l'équipe. Deux questions se posent alors.
+\begin{itemize}
+  \item Comment \emph{intégrer} le travail d'une branche en gardant un historique \emph{linéaire} et lisible ?
+  \item Comment \emph{nettoyer} ses propres commits (les regrouper, les reformuler, en supprimer) avant de les partager ?
+\end{itemize}
+
+La réponse tient en un mot : \emph{réécrire l'historique}. C'est l'une des opérations les plus puissantes de \Git, et l'une des plus dangereuses si on l'applique au mauvais endroit.
+Ce chapitre apprend à le faire proprement, et surtout à savoir \emph{quand ne pas le faire}.
+
+%--------------------------------------------------------
+\subsection{Le contexte professionnel}
+
+Beaucoup d'équipes demandent des historiques linéaires, des commits atomiques et des messages soignés : un historique propre accélère la revue de code, facilite la recherche d'un bogue (chapitre~12) et simplifie les annulations.
+Les plateformes comme \GitHub\ proposent d'ailleurs, au moment de fusionner une Pull Request, trois façons d'intégrer les commits (fusion classique, regroupement en un seul commit, rebase), que nous retrouverons au chapitre~7.
+Comprendre ce qui se passe réellement derrière ces boutons est précisément l'objet de ce chapitre.
+
+%--------------------------------------------------------
+\subsection{Prérequis et fil conducteur}
+
+\textbf{Prérequis.} Les chapitres~1 à~4 : commits et parents, \texttt{HEAD}, branches comme pointeurs, fusion et conflits, et le reflog vu au chapitre~3.
+Le dépôt TaskFlow doit contenir les quinze commits de la fin du chapitre~4, sur \texttt{main}, avec un répertoire de travail propre.
+
+\textbf{Fil conducteur.} Alice développe une fonction d'aide sur une branche pendant que \texttt{main} avance, puis compare les deux façons d'intégrer son travail (merge et rebase).
+Elle nettoie ensuite une branche désordonnée avec un rebase interactif. À la fin du chapitre, TaskFlow compte vingt commits, et la branche \texttt{main} se termine ainsi :
+
+\begin{lstlisting}[style=terminal]
+68a5e32 Utilise trier_par_etat dans l'exemple
+6b97539 Ajoute trier_par_etat
+c590437 Affiche l'aide au début de l'exemple
+bf3ee20 Ajoute afficher_aide
+0daa80b Ajoute une section Licence au README
+ea53bf3 Merge branch 'statistiques'
+\end{lstlisting}
+
+Les empreintes sont celles d'une exécution réelle : \textbf{les vôtres seront différentes}. Les chapitres~6 et suivants partent de cet état.
+
+\textbf{Place dans le livre.} Le chapitre~6 ajoutera les dépôts distants, où la règle de prudence de ce chapitre (ne jamais réécrire ce qui est partagé) prendra tout son sens ;
+le chapitre~7 montrera comment une Pull Request intègre les commits ; le chapitre~12 reviendra sur la récupération de commits abandonnés.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Objectifs pédagogiques}
+
+\begin{objectifs}
+À la fin de ce chapitre, vous saurez :
+\begin{enumerate}
+  \item \textbf{expliquer} ce que « réécrire l'historique » signifie réellement dans \Git\ (de nouveaux commits, de nouvelles empreintes) ;
+  \item \textbf{rebaser} une branche avec \codeinline{git rebase}, \textbf{résoudre} un conflit en cours de rebase et \textbf{abandonner} proprement ;
+  \item \textbf{comparer} merge et rebase et \textbf{choisir} selon le contexte ;
+  \item \textbf{réorganiser}, \textbf{reformuler}, \textbf{supprimer} et \textbf{regrouper} des commits (squash) avec le rebase interactif, \codeinline{--fixup} et \codeinline{git merge --squash} ;
+  \item \textbf{appliquer} les règles de prudence, et \textbf{expliquer} pourquoi il ne faut pas rebaser une branche déjà partagée.
+\end{enumerate}
+\end{objectifs}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Cours théorique}
+
+%--------------------------------------------------------
+\subsection{L'historique de Git est un graphe immuable}
+
+Aux chapitres~2 et~4, nous avons vu qu'un commit désigne son ou ses parents. L'ensemble forme un \defi{graphe orienté sans cycle} : chaque flèche va d'un commit vers son parent, et l'on ne peut jamais revenir à son point de départ.
+Un historique \emph{linéaire} est une simple chaîne ; un historique \emph{ramifié} contient des branches et des commits de fusion.
+
+Un commit est un objet \emph{immuable} (chapitre~4) : son empreinte est calculée à partir de son contenu, de son message, de son auteur, de sa date \emph{et de l'empreinte de son parent}.
+On ne peut donc jamais « modifier » un commit. \textbf{Réécrire l'historique}, c'est fabriquer de \emph{nouveaux} commits, qui ressemblent aux anciens mais portent d'autres empreintes,
+puis déplacer une branche pour qu'elle désigne les nouveaux. Les anciens commits ne sont pas détruits : ils cessent seulement d'être atteignables par une branche, et restent récupérables par le reflog (chapitre~3) jusqu'à leur expiration.
+
+Une conséquence importante : \textbf{modifier un commit change tous ses descendants}. Comme l'empreinte d'un commit dépend de celle de son parent, changer un commit du milieu de la chaîne modifie en cascade l'empreinte de tous les commits suivants.
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{4.0cm}p{10.4cm}@{}}
+\toprule
+\textbf{Opération} & \textbf{Effet sur l'historique}\\
+\midrule
+\codeinline{git commit}, \codeinline{git merge}, \codeinline{git revert} & \textbf{Complètent} l'historique : on ajoute des commits sans toucher aux anciens.\\
+\codeinline{git commit --amend} & \textbf{Réécrit} le dernier commit.\\
+\codeinline{git reset} & \textbf{Déplace} une branche vers l'arrière (chapitre~3) : les commits suivants sont abandonnés.\\
+\codeinline{git rebase} (simple ou interactif) & \textbf{Réécrit} une suite de commits.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+%--------------------------------------------------------
+\subsection{Corriger le dernier commit : git commit -{}-amend}
+
+Au chapitre~3, nous avons annoncé \codeinline{git commit --amend} comme la quatrième commande d'annulation. Elle \emph{remplace} le dernier commit par un nouveau, construit à partir de la zone de préparation actuelle.
+Deux usages classiques : corriger le message, ou ajouter un fichier oublié.
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{6.9cm}p{7.5cm}@{}}
+\toprule
+\textbf{Commande} & \textbf{Effet}\\
+\midrule
+\codeinline{git commit --amend -m "message"} & Remplace le dernier commit avec un nouveau message.\\
+\codeinline{git commit --amend --no-edit} & Remplace le dernier commit en gardant son message ; on y fait entrer les modifications indexées (fichier oublié, correction).\\
+\codeinline{git commit --amend} & Ouvre l'éditeur pour reformuler le message.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{lstlisting}[style=terminal]
+$ git log --oneline
+869d42d Ajoue a.txt
+$ git commit --amend -m "Ajoute a.txt"
+[main 317328c] Ajoute a.txt
+ Date: Wed Nov 25 14:00:00 2026 +0100
+ 1 file changed, 1 insertion(+)
+ create mode 100644 a.txt
+$ git reflog -3
+317328c HEAD@{0}: commit (amend): Ajoute a.txt
+869d42d HEAD@{1}: commit (initial): Ajoue a.txt
+\end{lstlisting}
+
+L'empreinte a changé (\texttt{869d42d} puis \texttt{317328c}) : c'est bien un nouveau commit. L'ancien n'a pas disparu, il est dans le reflog.
+Il ne faut \emph{jamais} amender un commit déjà partagé (section~\ref{sec:publie}).
+
+%--------------------------------------------------------
+\subsection{Rejouer des commits : git rebase}
+
+\begin{definition}[Rebase]
+\defi{Rebaser} une branche sur une autre, c'est \emph{rejouer} ses commits à la suite du sommet de l'autre branche. Concrètement, \Git\ rejoue les modifications de chaque commit de la branche, l'un après l'autre,
+sur un nouveau point de départ, et crée pour chacun un nouveau commit. Le mot vient de l'anglais \emph{re-base} : changer la \emph{base} de la branche.
+\end{definition}
+
+\textbf{Syntaxe.} \codeinline{git rebase base}, exécutée \emph{depuis la branche à rebaser}. Par exemple, pour que \texttt{aide} soit « rejouée » sur \texttt{main} : \codeinline{git switch aide} puis \codeinline{git rebase main}.
+
+\textbf{Ce que fait Git, étape par étape.}
+\begin{enumerate}
+  \item Il détermine la \emph{base de fusion} de la branche courante et de \texttt{base}, c'est-à-dire leur dernier ancêtre commun (chapitre~4).
+  \item Il note les modifications introduites par chacun des commits de la branche depuis cette base, et les met de côté.
+  \item Il place la branche au sommet de \texttt{base}.
+  \item Il rejoue les modifications \emph{une par une}, en créant à chaque fois un nouveau commit, avec le même message et le même auteur mais un parent différent, donc une empreinte différente.
+  \item Il déplace enfin la branche vers le dernier commit créé.
+\end{enumerate}
+
+La figure~\ref{fig:rebase-avant-apres} illustre le résultat. Voici la même opération sur TaskFlow :
+
+\figurelegende{fig_rebase01}{Avant et après git rebase main : les commits F1 et F2 sont recréés (F1' et F2'), les anciens ne sont plus référencés par la branche.}{fig:rebase-avant-apres}
+
+\begin{lstlisting}[style=terminal]
+$ git switch aide
+$ git log --format='%h %s' -2
+dcab859 Affiche l'aide au début de l'exemple
+d9c017a Ajoute afficher_aide
+$ git rebase main
+Successfully rebased and updated refs/heads/aide.
+$ git log --format='%h %s' -2
+c590437 Affiche l'aide au début de l'exemple
+bf3ee20 Ajoute afficher_aide
+\end{lstlisting}
+
+Les messages sont identiques, les empreintes ont changé : \texttt{dcab859} est devenu \texttt{c590437}, et \texttt{d9c017a} est devenu \texttt{bf3ee20}. Pendant l'opération, \Git\ affiche une progression (\texttt{Rebasing (1/2)}, \texttt{Rebasing (2/2)}).
+
+\textbf{Ce que le rebase ne fait pas.} Il ne modifie pas la branche de base (\texttt{main} n'a pas bougé) et il ne supprime pas les anciens commits.
+Il ne crée jamais de commit de fusion : si la branche rebasée contenait des commits de fusion, ils sont \emph{aplatis} (l'option \codeinline{--rebase-merges} permet de les conserver).
+
+\textbf{Filets de sécurité.} Juste après un rebase, \verb|ORIG_HEAD| désigne l'ancien sommet de la branche (ici \texttt{dcab859}) : \verb|git reset --hard ORIG_HEAD| annule un rebase terminé, tant que l'on n'a rien fait d'autre.
+Le reflog garde aussi la trace de chaque étape.
+
+\textbf{Une variante :} \codeinline{git rebase --onto}\textbf{.} Cette forme plus avancée permet de transplanter une suite de commits sur une autre base que celle d'origine ; elle est décrite dans la documentation de \Git.
+
+%--------------------------------------------------------
+\subsection{Rebaser avec des conflits}
+
+Comme un rebase rejoue chaque commit, un conflit peut survenir \emph{à chaque commit rejoué}. \Git\ s'arrête alors, comme lors d'une fusion en conflit (chapitre~4) :
+
+\begin{lstlisting}[style=terminal]
+$ git rebase main
+Rebasing (1/1)
+Auto-merging menu.txt
+CONFLICT (content): Merge conflict in menu.txt
+error: could not apply 1fac895... Remplace le poulet par du tofu
+hint: Resolve all conflicts manually, mark them as resolved with
+hint: "git add/rm <conflicted_files>", then run "git rebase --continue".
+hint: You can instead skip this commit: run "git rebase --skip".
+hint: To abort and get back to the state before "git rebase", run "git rebase --abort".
+\end{lstlisting}
+
+\Git\ affiche lui-même les trois sorties possibles.
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{4.6cm}p{9.8cm}@{}}
+\toprule
+\textbf{Commande} & \textbf{Effet}\\
+\midrule
+\codeinline{git rebase --continue} & Après avoir résolu et indexé les fichiers, valide le commit rejoué et passe au suivant.\\
+\codeinline{git rebase --skip} & Abandonne \emph{ce} commit (ses modifications sont perdues) et passe au suivant.\\
+\codeinline{git rebase --abort} & Annule tout le rebase et rend la branche telle qu'elle était avant.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{La procédure.} Elle est celle d'une fusion en conflit : éditer le fichier, supprimer les marqueurs, tester, \codeinline{git add}, puis \codeinline{git rebase --continue}
+(et non \codeinline{git commit} : le rebase conclut lui-même le commit). Voici ce que montre \codeinline{git status} en cours de route :
+
+\begin{lstlisting}[style=terminal]
+$ git status
+interactive rebase in progress; onto 6da3420
+Last command done (1 command done):
+   pick 1fac895 Remplace le poulet par du tofu
+No commands remaining.
+You are currently rebasing branch 'vegetarien' on '6da3420'.
+  (fix conflicts and then run "git rebase --continue")
+  (use "git rebase --skip" to skip this patch)
+  (use "git rebase --abort" to check out the original branch)
+
+Unmerged paths:
+  (use "git restore --staged <file>..." to unstage)
+  (use "git add <file>..." to mark resolution)
+	both modified:   menu.txt
+\end{lstlisting}
+
+La mention \emph{interactive rebase} apparaît même pour un rebase non interactif : \Git\ utilise le même mécanisme pour les deux.
+
+\begin{attention}
+\textbf{Ours et theirs sont inversés.} Pendant un rebase, \Git\ part de la branche de base et \emph{y rejoue vos commits}. Du point de vue de \Git, \emph{ours} est donc la branche sur laquelle vous rebasez (\texttt{main}),
+et \emph{theirs} est \emph{votre propre commit} en cours de rejeu. C'est l'inverse d'une fusion (chapitre~4). Les marqueurs le montrent : \verb|<<<<<<< HEAD| correspond à la version de la base,
+et \verb|>>>>>>>| porte l'empreinte et le message de votre commit.
+\end{attention}
+
+\begin{lstlisting}[style=texte]
+Entree : salade
+<<<<<<< HEAD
+Plat : poisson
+=======
+Plat : tofu
+>>>>>>> 1fac895 (Remplace le poulet par du tofu)
+Dessert : fruits
+\end{lstlisting}
+
+%--------------------------------------------------------
+\subsection{Merge ou rebase ?}
+
+Les deux commandes intègrent le travail d'une branche dans une autre. La figure~\ref{fig:rebase-merge} montre la différence de \emph{forme} de l'historique ; le \emph{contenu} final des fichiers est le même
+(dans la démonstration du TP~1, le programme produit exactement la même sortie dans les deux cas).
+
+\figurelegende{fig_rebase02}{Merge et rebase : même contenu final, historiques de forme différente.}{fig:rebase-merge}
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}p{3.0cm}p{5.7cm}p{5.7cm}@{}}
+\toprule
+ & \textbf{git merge} & \textbf{git rebase}\\
+\midrule
+Historique & Ramifié ; un commit de fusion à deux parents. & Linéaire ; aucun commit de fusion.\\
+Commits existants & Conservés tels quels. & Recréés (nouvelles empreintes).\\
+Contexte conservé & Oui : on voit quand et pourquoi la branche a existé. & Non : le travail semble avoir été écrit à la suite de la base.\\
+Conflits & Résolus \emph{une fois}, dans le commit de fusion. & Peuvent apparaître \emph{à chaque commit rejoué}.\\
+Sûr sur une branche partagée ? & \textbf{Oui} (n'altère rien). & \textbf{Non} (réécrit l'historique).\\
+Lisibilité de \codeinline{git log} & Plus bruyante (commits de fusion). & Plus nette.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Un usage courant.} Les deux se combinent : on \emph{rebase sa branche privée} sur \texttt{main} pour la tenir à jour sans commit de fusion, puis on \emph{fusionne} dans \texttt{main}, en avance rapide (chapitre~4) si l'historique est linéaire.
+C'est ce qu'illustre le TP~1.
+
+\textbf{Pas de bonne réponse universelle.} Certaines équipes imposent des fusions avec commit de fusion pour garder la trace de chaque branche ; d'autres imposent un historique linéaire.
+L'important est que \emph{la règle soit connue et la même pour tous} (chapitre~11).
+
+%--------------------------------------------------------
+\subsection{Le rebase interactif}\label{sec:interactif}
+
+L'option \codeinline{-i} (\emph{interactive}) fait du rebase un véritable outil d'édition de l'historique : \Git\ liste les commits à rejouer dans un fichier, vous le modifiez, puis il exécute votre plan.
+On l'utilise pour choisir \emph{quels} commits rejouer et \emph{comment}.
+
+\textbf{Syntaxe.} \codeinline{git rebase -i base} : les commits \emph{après} \texttt{base} seront listés. Une forme très courante est \verb|git rebase -i HEAD~3|, pour retravailler les trois derniers commits.
+Voici la liste que \Git\ propose dans l'éditeur pour la branche désordonnée de TaskFlow :
+
+\begin{lstlisting}[style=texte]
+pick f6cab41 wip tri
+pick 5896200 debug
+pick 778cc0b fix typo
+pick a74607d Utilise trier_par_etat dans l'exemple
+
+# Rebase c590437..a74607d onto c590437 (4 commands)
+#
+# Commands:
+# p, pick <commit> = use commit
+# r, reword <commit> = use commit, but edit the commit message
+# e, edit <commit> = use commit, but stop for amending
+# s, squash <commit> = use commit, but meld into previous commit
+# f, fixup [-C | -c] <commit> = like "squash" but keep only the previous
+#                    commit's log message, unless -C is used, in which case
+#                    keep only this commit's message; -c is same as -C but
+#                    opens the editor
+# x, exec <command> = run command (the rest of the line) using shell
+# b, break = stop here (continue rebase later with 'git rebase --continue')
+# d, drop <commit> = remove commit
+# [...]
+# These lines can be re-ordered; they are executed from top to bottom.
+#
+# If you remove a line here THAT COMMIT WILL BE LOST.
+#
+# However, if you remove everything, the rebase will be aborted.
+\end{lstlisting}
+
+Deux remarques sur ce fichier. D'abord, les commits sont listés du \emph{plus ancien au plus récent}, c'est-à-dire dans l'ordre où ils seront rejoués : c'est l'inverse de \codeinline{git log}.
+Ensuite, chaque ligne commence par une \emph{commande} que vous pouvez changer, ainsi que l'indique l'aide en commentaire.
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{3.3cm}p{11.1cm}@{}}
+\toprule
+\textbf{Commande} & \textbf{Effet}\\
+\midrule
+\texttt{pick} (\texttt{p}) & Garde le commit tel quel.\\
+\texttt{reword} (\texttt{r}) & Garde le contenu mais ouvre l'éditeur pour changer le message.\\
+\texttt{edit} (\texttt{e}) & S'arrête sur ce commit : on peut modifier les fichiers, faire \codeinline{git commit --amend}, ajouter d'autres commits, puis \codeinline{git rebase --continue}.\\
+\texttt{squash} (\texttt{s}) & Fusionne le commit dans le \emph{précédent} et ouvre l'éditeur pour combiner les deux messages.\\
+\texttt{fixup} (\texttt{f}) & Comme \texttt{squash}, mais \emph{jette} le message du commit fusionné et ne garde que celui du précédent : aucun éditeur.\\
+\texttt{drop} (\texttt{d}) & Supprime le commit et ses modifications.\\
+\texttt{exec} (\texttt{x}) & Exécute une commande après le commit précédent (par exemple lancer les tests).\\
+\texttt{break} (\texttt{b}) & Fait une pause : le rebase s'arrête là, on reprend avec \codeinline{git rebase --continue}.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Les trois gestes de base.}
+\begin{itemize}
+  \item \textbf{Réorganiser} : on change l'\emph{ordre} des lignes. Attention : si des commits modifient les mêmes lignes, l'inversion provoque des conflits.
+  \item \textbf{Modifier} : \texttt{reword} pour le message, \texttt{edit} pour le contenu.
+  \item \textbf{Supprimer ou regrouper} : \texttt{drop} supprime ; \texttt{squash} et \texttt{fixup} regroupent. Supprimer \emph{la ligne} d'un commit a le même effet que \texttt{drop} (c'est ce que l'avertissement du fichier rappelle), mais \texttt{drop} est plus explicite ; si l'on supprime \emph{toutes} les lignes, le rebase est abandonné.
+\end{itemize}
+
+\textbf{L'éditeur.} Le fichier s'ouvre dans l'éditeur configuré au chapitre~1 (variable \texttt{GIT\_\allowbreak SEQUENCE\_\allowbreak EDITOR} si elle existe, sinon \texttt{core.editor}). On modifie, on enregistre, on ferme ; \Git\ exécute alors le plan.
+Sous \texttt{nano} : \texttt{Ctrl+O}, \texttt{Entrée}, puis \texttt{Ctrl+X}.
+
+%--------------------------------------------------------
+\subsection{Regrouper des commits : le squash}
+
+\begin{definition}[Squash]
+\emph{Squasher} des commits, c'est les \emph{regrouper} en un seul commit, qui contient la somme de leurs modifications. On l'emploie pour transformer une suite de commits de travail en un commit propre.
+\end{definition}
+
+Il existe plusieurs techniques, qui aboutissent à des résultats voisins.
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}p{4.3cm}p{5.4cm}p{4.7cm}@{}}
+\toprule
+\textbf{Technique} & \textbf{Principe} & \textbf{Quand l'utiliser}\\
+\midrule
+Rebase interactif avec \texttt{squash} ou \texttt{fixup} & On choisit précisément quels commits regrouper, dans quel ordre. & Nettoyer une branche avant de la partager.\\
+\codeinline{git commit --fixup} puis \codeinline{--autosquash} & On marque une correction au moment où on la fait ; \Git\ range la ligne au bon endroit. & Corriger un commit précédent sans effort.\\
+\codeinline{git merge --squash} & On intègre toute une branche en \emph{un seul commit}, sans commit de fusion. & Fusionner une branche de travail désordonnée.\\
+\codeinline{git reset --soft} puis \codeinline{git commit} & On défait les n derniers commits en gardant tout indexé, puis on valide une fois. & Regrouper les derniers commits d'une branche locale.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{La technique} \codeinline{--fixup} \textbf{et} \codeinline{--autosquash}\textbf{.} Quand on s'aperçoit qu'une correction appartient à un commit déjà fait, on la valide avec \codeinline{git commit --fixup=commit} : \Git\ crée un commit dont le sujet commence par \texttt{fixup\string!} et reprend celui du commit visé. Plus tard, \codeinline{git rebase -i --autosquash base} place automatiquement ce commit juste après sa cible, avec la commande \texttt{fixup} :
+
+\begin{lstlisting}[style=terminal]
+$ git log --oneline -3
+cdbd739 fixup! Ajoute fonction.py
+c00cf0d Ajoute doc.txt
+3447ab3 Ajoute fonction.py
+$ git rebase -i --autosquash HEAD~3
+\end{lstlisting}
+
+et la liste proposée par \Git\ est déjà ordonnée :
+
+\begin{lstlisting}[style=texte]
+pick 3447ab3 Ajoute fonction.py
+fixup cdbd739 fixup! Ajoute fonction.py
+pick c00cf0d Ajoute doc.txt
+\end{lstlisting}
+
+\textbf{La technique} \codeinline{git merge --squash}\textbf{.} Elle applique toutes les modifications d'une branche dans l'index, \emph{sans créer de commit} ni de fusion : c'est à vous de valider.
+
+\begin{lstlisting}[style=terminal]
+$ git merge --squash feature
+Updating 99b269b..e758615
+Fast-forward
+Squash commit -- not updating HEAD
+ f.txt | 3 +++
+ 1 file changed, 3 insertions(+)
+ create mode 100644 f.txt
+$ git status -s
+A  f.txt
+$ git commit -m "Ajoute la fonctionnalité f"
+[main 88e5b4f] Ajoute la fonctionnalité f
+ 1 file changed, 3 insertions(+)
+ create mode 100644 f.txt
+\end{lstlisting}
+
+Particularité à retenir : le commit obtenu n'a \emph{aucun lien} avec ceux de la branche (c'est un commit ordinaire, à un seul parent). Pour \Git, la branche \texttt{feature} n'est donc \emph{pas fusionnée}.
+\codeinline{git branch --merged} ne la liste pas, et \codeinline{git branch -d feature} refuse : il faut alors \codeinline{git branch -D}, après vous être assuré que tout est bien dans \texttt{main}.
+
+\textbf{La technique} \codeinline{reset --soft}\textbf{.} Défaire les commits en conservant leur contenu indexé, puis valider une seule fois :
+
+\begin{lstlisting}[style=terminal]
+$ git reset --soft HEAD~3
+$ git status -s
+A  f.txt
+$ git log --oneline
+99b269b Ajoute a.txt
+\end{lstlisting}
+
+La différence avec le rebase interactif : \codeinline{reset --soft} regroupe \emph{tous} les derniers commits d'un bloc ; le rebase interactif permet de choisir.
+
+%--------------------------------------------------------
+\subsection{Avantages et risques de la réécriture}
+
+\textbf{Avantages.}
+\begin{itemize}
+  \item un historique \textbf{lisible}, où chaque commit raconte une étape logique ;
+  \item des commits \textbf{atomiques}, faciles à relire en revue de code, à annuler (chapitre~3) et à rechercher avec \codeinline{git bisect} (chapitre~12) ;
+  \item des branches \textbf{à jour} par rapport à \texttt{main} sans commits de fusion parasites ;
+  \item la possibilité de \textbf{retirer} ce qui n'aurait pas dû être partagé (débogage oublié, fichiers temporaires).
+\end{itemize}
+
+\textbf{Risques.}
+\begin{itemize}
+  \item \textbf{les empreintes changent} : tout ce qui référence un ancien commit (un collègue, une Pull Request, une note, un ticket) devient obsolète ;
+  \item \textbf{la perte de travail} : un \texttt{drop} ou un conflit mal résolu supprime des modifications, parfois sans qu'on s'en aperçoive ;
+  \item \textbf{des commits qui n'ont jamais existé tels quels} : un commit rejoué n'a jamais été testé dans son nouveau contexte, et peut ne pas compiler même si le résultat final est correct ;
+  \item \textbf{les signatures} de commits éventuelles (chapitre~6) sont invalidées, puisque le commit est nouveau ;
+  \item \textbf{les conflits répétés} : un rebase de nombreux commits peut redemander de résoudre le même conflit à chaque commit ;
+  \item et surtout, la \textbf{divergence avec les copies des autres} : voir la section suivante.
+\end{itemize}
+
+%--------------------------------------------------------
+\subsection{Pourquoi ne pas rebaser une branche publique}\label{sec:publie}
+
+\begin{important}
+\textbf{La règle d'or.} \textbf{Ne réécrivez jamais des commits que d'autres personnes (ou d'autres machines) possèdent déjà.} Réécrire ses \emph{propres} commits locaux est sûr ; réécrire des commits partagés ne l'est pas.
+Cette règle est celle du livre \emph{Pro Git}, qui l'énonce ainsi : ne rebasez pas des commits qui existent en dehors de votre dépôt.
+\end{important}
+
+Pourquoi ? Parce qu'un rebase \emph{crée de nouveaux commits} sans détruire les anciens. Si un collègue a récupéré l'ancienne version, il possède des commits que vous avez « remplacés » : \emph{deux versions du même travail existent}.
+Au moment de les réunir, \Git\ ne peut pas deviner qu'elles représentent la même chose : il les voit comme des commits différents.
+
+Nous pouvons le simuler sans dépôt distant : une branche \texttt{copie-collegue} joue le rôle de la copie du collègue, partie des mêmes commits \texttt{F1} et \texttt{F2}, avec un commit supplémentaire \texttt{F3}.
+Alice rebase ensuite sa branche \texttt{fonction} sur \texttt{main}, qui a avancé. La figure~\ref{fig:rebase-publie} montre ce qui arrive quand le collègue intègre son travail avec le sien :
+
+\figurelegende{fig_rebase03}{Rebaser une branche déjà partagée : la fusion avec la copie du collègue duplique les commits F1 et F2.}{fig:rebase-publie}
+
+\begin{lstlisting}[style=terminal]
+$ git rebase main
+Successfully rebased and updated refs/heads/fonction.
+$ git merge --no-edit copie-collegue
+Merge made by the 'ort' strategy.
+ trois.txt | 1 +
+ 1 file changed, 1 insertion(+)
+ create mode 100644 trois.txt
+$ git log --oneline --graph --decorate
+*   4b9f085 (HEAD -> fonction) Merge branch 'copie-collegue' into fonction
+|\  
+| * 342aeec (copie-collegue) Ajoute trois.txt (collègue)
+| * 12d5ae9 Ajoute deux.txt
+| * dbb8713 Ajoute un.txt
+* | 13cf6db Ajoute deux.txt
+* | 8d75c9d Ajoute un.txt
+* | 46f40d1 (main) Ajoute maj.txt sur main
+|/  
+* bc1e4ed Ajoute base.txt
+\end{lstlisting}
+
+Les commits \og Ajoute un.txt \fg{} et \og Ajoute deux.txt \fg{} apparaissent \emph{deux fois} dans l'historique : une fois dans leur version d'origine (\texttt{dbb8713}, \texttt{12d5ae9}), une fois dans leur version rebasée (\texttt{8d75c9d}, \texttt{13cf6db}).
+Ici la fusion a abouti sans conflit parce que les modifications étaient identiques ; en pratique, des modifications divergentes produisent des conflits difficiles à démêler, et le risque de perdre du travail est réel.
+
+\textbf{Que faire à la place ?} Sur une branche partagée, on \emph{complète} l'historique : on fusionne, ou l'on annule avec \codeinline{git revert} (chapitre~3). Si l'on doit absolument réécrire une branche publiée, on prévient toute l'équipe,
+on s'assure que personne n'a de travail en cours dessus, et l'on publie avec \codeinline{git push --force-with-lease} plutôt que \codeinline{--force} (chapitre~6). Les règles de protection de branches de \GitHub\ (chapitre~11) permettent d'interdire cette publication forcée sur \texttt{main}.
+
+%--------------------------------------------------------
+\subsection{Règles de prudence avant toute réécriture}
+
+\begin{enumerate}
+  \item \textbf{Répertoire de travail propre} : validez ou mettez de côté vos modifications (\codeinline{git status}).
+  \item \textbf{Vérifiez que les commits ne sont pas partagés.} Si vous avez un doute, ne réécrivez pas.
+  \item \textbf{Créez une branche de sauvegarde} avant de commencer : \codeinline{git branch sauvegarde}. Elle ne coûte rien (chapitre~4) et conserve l'ancien historique, nommé et visible. Supprimez-la quand tout est vérifié.
+  \item \textbf{Procédez par petites étapes} : un rebase interactif de cinq commits est gérable, de cinquante, un risque.
+  \item \textbf{Connaissez vos sorties de secours} : \codeinline{git rebase --abort} pendant l'opération ; \verb|git reset --hard ORIG_HEAD| juste après ; le reflog ensuite.
+  \item \textbf{Comparez avant et après} : \verb|git diff ORIG_HEAD HEAD| doit ne montrer que ce que vous avez voulu changer (par exemple le débogage retiré).
+  \item \textbf{Relancez les tests} : un historique réécrit doit encore fonctionner.
+  \item \textbf{Réécrivez des branches de travail}, jamais \texttt{main} ni une branche sur laquelle d'autres s'appuient.
+\end{enumerate}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Démonstrations}
+
+Les démonstrations utilisent des dépôts jetables dans \texttt{/tmp}, pour ne pas toucher à TaskFlow. Elles sont à lire puis à rejouer.
+
+%--------------------------------------------------------
+\subsection{Démonstration 1 : amender un commit et la cascade des empreintes}
+
+\textbf{Contexte.} Un dépôt contient un commit nommé par erreur \og Ajoue a.txt \fg. Nous le corrigeons, ajoutons un fichier oublié, puis reformulons le tout premier commit d'un historique de trois commits.
+
+\textbf{A. Le message corrigé et le fichier oublié.}
+
+\begin{lstlisting}[style=terminal]
+$ git commit --amend -m "Ajoute a.txt"
+[main 317328c] Ajoute a.txt
+$ printf 'b\n' > b.txt; printf 'c\n' > c.txt
+$ git add b.txt
+$ git commit -m "Ajoute b.txt et c.txt"
+[main 9c5213c] Ajoute b.txt et c.txt
+ 1 file changed, 1 insertion(+)
+$ git status -s
+?? c.txt
+$ git add c.txt
+$ git commit --amend --no-edit
+[main 9c5213c] Ajoute b.txt et c.txt
+ Date: Wed Nov 25 14:10:00 2026 +0100
+ 2 files changed, 2 insertions(+)
+ create mode 100644 b.txt
+ create mode 100644 c.txt
+\end{lstlisting}
+
+\textbf{B. La cascade.} On ajoute un troisième commit, puis on reformule le \emph{premier} avec \codeinline{git rebase -i --root} (\codeinline{--root} permet de rejouer jusqu'au tout premier commit) en remplaçant \texttt{pick} par \texttt{reword} sur la première ligne :
+
+\begin{lstlisting}[style=terminal]
+$ git log --format='%h %s'
+17bb484 Ajoute d.txt
+9c5213c Ajoute b.txt et c.txt
+317328c Ajoute a.txt
+$ git rebase -i --root
+Successfully rebased and updated refs/heads/main.
+$ git log --format='%h %s'
+a19a042 Ajoute d.txt
+65412fa Ajoute b.txt et c.txt
+413e81c Ajoute a.txt
+\end{lstlisting}
+
+\textbf{Interprétation.} Les trois messages sont identiques et seul le premier a été « touché » (nous avons simplement ré-enregistré son message), pourtant \emph{les trois empreintes ont changé}.
+C'est la cascade : les deux commits suivants ont un nouveau parent, donc une nouvelle empreinte.
+
+\textbf{Vérification.} \codeinline{git reflog} montre que les anciennes empreintes sont toujours référencées par le journal.
+
+%--------------------------------------------------------
+\subsection{Démonstration 2 : un conflit pendant un rebase}
+
+\textbf{Contexte.} Comme au chapitre~4 (démonstration 3), \texttt{main} et la branche \texttt{vegetarien} ont modifié la même ligne de \texttt{menu.txt}. Au lieu de fusionner, nous rebasons \texttt{vegetarien} sur \texttt{main}.
+
+\textbf{État avant.}
+
+\begin{lstlisting}[style=terminal]
+$ git log --oneline --graph --all --decorate
+* 6da3420 (main) Remplace le poulet par du poisson
+| * 1fac895 (HEAD -> vegetarien) Remplace le poulet par du tofu
+|/  
+* 4295a51 Ajoute le menu
+\end{lstlisting}
+
+\textbf{Le conflit et les deux versions.}
+
+\begin{lstlisting}[style=terminal]
+$ git rebase main
+Auto-merging menu.txt
+CONFLICT (content): Merge conflict in menu.txt
+error: could not apply 1fac895... Remplace le poulet par du tofu
+$ git restore --ours menu.txt
+$ sed -n 2p menu.txt
+Plat : poisson
+$ git restore --theirs menu.txt
+$ sed -n 2p menu.txt
+Plat : tofu
+\end{lstlisting}
+
+Remarquez l'inversion : \codeinline{--ours} a donné la ligne de \texttt{main} (la base), \codeinline{--theirs} celle de \emph{notre} commit en cours de rejeu.
+
+\textbf{Abandonner, puis recommencer et résoudre.}
+
+\begin{lstlisting}[style=terminal]
+$ git rebase --abort
+$ git log --oneline --graph --all --decorate
+* 6da3420 (main) Remplace le poulet par du poisson
+| * 1fac895 (HEAD -> vegetarien) Remplace le poulet par du tofu
+|/  
+* 4295a51 Ajoute le menu
+$ git rebase main
+$ printf 'Entree : salade\nPlat : tofu ou poisson\nDessert : fruits\n' > menu.txt
+$ git add menu.txt
+$ git rebase --continue
+[detached HEAD b0a0668] Remplace le poulet par du tofu
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+Successfully rebased and updated refs/heads/vegetarien.
+$ git log --oneline --graph --all --decorate
+* b0a0668 (HEAD -> vegetarien) Remplace le poulet par du tofu
+* 6da3420 (main) Remplace le poulet par du poisson
+* 4295a51 Ajoute le menu
+\end{lstlisting}
+
+\textbf{Interprétation.} Après \codeinline{git rebase --abort}, l'état est exactement celui d'avant (l'historique n'a pas changé). Après résolution, le commit \texttt{1fac895} a été remplacé par \texttt{b0a0668}, qui contient notre version résolue, et l'historique est \emph{linéaire}.
+Aucun commit de fusion n'existe.
+
+\textbf{Vérification.} \codeinline{git status} indique un répertoire de travail propre ; le message « Successfully rebased » confirme la fin de l'opération.
+
+%--------------------------------------------------------
+\subsection{Démonstration 3 : fixup et autosquash, merge squash}
+
+\textbf{Contexte.} Un dépôt contient les commits \og Ajoute fonction.py \fg{} puis \og Ajoute doc.txt \fg. On s'aperçoit que \texttt{fonction.py} est incorrect.
+
+\begin{lstlisting}[style=terminal]
+$ printf 'def f(): return 1\n' > fonction.py
+$ git add fonction.py
+$ git commit --fixup=3447ab3
+$ git log --oneline -4
+cdbd739 fixup! Ajoute fonction.py
+c00cf0d Ajoute doc.txt
+3447ab3 Ajoute fonction.py
+1d8fb15 Ajoute base.txt
+$ GIT_SEQUENCE_EDITOR=true git rebase -i --autosquash HEAD~3
+Successfully rebased and updated refs/heads/main.
+$ git log --oneline -3
+7b25c9e Ajoute doc.txt
+a8f6a02 Ajoute fonction.py
+1d8fb15 Ajoute base.txt
+$ cat fonction.py
+def f(): return 1
+\end{lstlisting}
+
+(La variable \texttt{GIT\_SEQUENCE\_EDITOR=true} remplace l'éditeur par une commande qui accepte telle quelle la liste proposée : elle est utile dans des scripts, mais en pratique vous passerez par votre éditeur.)
+
+\textbf{Interprétation.} La correction n'est plus un commit séparé : elle a été intégrée à \og Ajoute fonction.py \fg, dont le contenu est maintenant correct, et le commit \og fixup! \fg{} a disparu. Les empreintes de \og Ajoute fonction.py \fg{} et de \og Ajoute doc.txt \fg{} ont changé.
+
+\textbf{La fusion en squash.} Voir la section précédente (\codeinline{git merge --squash feature}) : le résultat est un commit unique sur \texttt{main}, sans lien avec les commits de \texttt{feature}.
+
+\begin{lstlisting}[style=terminal]
+$ git log --oneline --graph --all --decorate
+* 88e5b4f (HEAD -> main) Ajoute la fonctionnalité f
+| * e758615 (feature) fin de f
+| * 1a8e5ba wip f encore
+| * 875704c wip f
+|/  
+* 99b269b Ajoute a.txt
+$ git branch -d feature
+error: the branch 'feature' is not fully merged.
+If you are sure you want to delete it, run 'git branch -D feature'
+\end{lstlisting}
+
+La branche \texttt{feature} apparaît toujours à côté de \texttt{main}, et \Git\ la juge non fusionnée.
+
+%--------------------------------------------------------
+\subsection{Démonstration 4 : rebaser une branche partagée}
+
+La démonstration est celle de la section~\ref{sec:publie} (figure~\ref{fig:rebase-publie}) : une copie de la branche existe ailleurs, la branche locale est rebasée, et la fusion fait apparaître les commits en double.
+Pour la rejouer, créez les branches \texttt{fonction} (deux commits) et \texttt{copie-collegue} (un commit de plus), faites avancer \texttt{main}, rebasez \texttt{fonction} sur \texttt{main}, puis fusionnez \texttt{copie-collegue}.
+
+\textbf{Vérification chiffrée.} On compte les messages en double :
+
+\begin{lstlisting}[style=terminal]
+$ git log --format=%s | sort | uniq -c | sort -rn | head -4
+      2 Ajoute un.txt
+      2 Ajoute deux.txt
+      1 Merge branch 'copie-collegue' into fonction
+      1 Ajoute trois.txt (collègue)
+\end{lstlisting}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Travaux pratiques}
+
+%--------------------------------------------------------
+\subsection{TP 1 : intégrer une branche, avec merge puis avec rebase}
+
+\begin{tp}[Intégrer une branche : merge ou rebase]~
+
+\tpsec{Objectif}
+Sur TaskFlow, développer une branche pendant que \texttt{main} avance, comparer l'intégration par merge et par rebase, puis finir avec un historique linéaire.
+
+\tpsec{Environnement et prérequis}
+Le dépôt \texttt{\home/dev/taskflow} contient les quinze commits de la fin du chapitre~4, sur \texttt{main}, avec un répertoire de travail propre.
+
+\tpsec{Fichiers nécessaires}
+Les fichiers \texttt{taskflow.py} et \texttt{README.md}. La fonction à ajouter est la suivante (avant le bloc \texttt{if \_\_name\_\_ == "\_\_main\_\_"\string:}, avec deux lignes vides de part et d'autre) :
+
+\begin{lstlisting}[style=python]
+def afficher_aide():
+    """Affiche les commandes disponibles."""
+    print("Commandes : ajouter, lister, terminer, supprimer")
+\end{lstlisting}
+
+\tpsec{Étapes}
+\begin{enumerate}
+  \item Créez la branche \codeinline{git switch -c aide}. Ajoutez la fonction \texttt{afficher\_aide}, validez avec le message \og Ajoute afficher\_aide \fg.
+  \item Dans le bloc \texttt{if}, ajoutez la ligne \texttt{\ \ \ \ afficher\_aide()} \emph{au tout début} (juste sous la ligne \texttt{if}). Lancez \codeinline{python3 taskflow.py}, puis validez avec le message \og Affiche l'aide au début de l'exemple \fg.
+  \item Retournez sur \texttt{main} et ajoutez à la fin de \texttt{README.md} une section de licence (voir la correction). Validez avec le message \og Ajoute une section Licence au README \fg. Affichez le graphe : \codeinline{git log --oneline --graph --all --decorate}.
+  \item Sauvegardez l'état de \texttt{aide} : \codeinline{git branch aide-avant aide}.
+  \item \emph{Variante merge.} Créez une branche d'essai depuis la sauvegarde et fusionnez \texttt{main} dedans : \codeinline{git switch -c aide-merge aide-avant} puis \codeinline{git merge --no-edit main}. Affichez le graphe.
+  \item \emph{Variante rebase.} Placez-vous sur \texttt{aide} (\codeinline{git switch aide}), notez les deux empreintes (\verb|git log --format='%h %s' -2|), rebasez avec \codeinline{git rebase main}, puis relancez la même commande de log et comparez. Affichez \verb|git rev-parse --short ORIG_HEAD| et le graphe complet.
+  \item Placez-vous sur \texttt{main} et intégrez : \codeinline{git merge aide}. Observez le type de fusion, puis lancez \codeinline{python3 taskflow.py} et affichez le graphe.
+  \item Nettoyez : \codeinline{git branch -d aide}, puis \codeinline{git branch -D aide-merge aide-avant}.
+\end{enumerate}
+
+\tpsec{Résultats attendus}
+\begin{raggedright}
+\begin{itemize}
+  \item étape~3 : le graphe montre \texttt{main} avec un commit propre (le README) et \texttt{aide} avec deux, partis du même commit ;
+  \item étape~5 : \texttt{Merge made by the 'ort' strategy.} et un commit de fusion à deux parents ;
+  \item étape~6 : \texttt{Successfully rebased and updated refs/heads/aide.} ; les deux commits de \texttt{aide} ont \emph{les mêmes messages} mais \emph{de nouvelles empreintes} ; \verb|ORIG_HEAD| est l'ancien sommet ;
+  \item étape~7 : \texttt{Fast-forward} (aucun commit de fusion) ; la sortie de \codeinline{python3 taskflow.py} commence par \texttt{Commandes\string: ajouter, lister, terminer, supprimer} ;
+  \item étape~8 : \texttt{Deleted branch aide (was ...)}.
+\end{itemize}
+\end{raggedright}
+
+\tpsec{Vérifications à effectuer}
+\codeinline{git status} est propre, \codeinline{git branch} ne liste que \texttt{main}, \codeinline{git log --oneline} affiche dix-huit commits, et l'historique des trois derniers commits est \emph{linéaire}.
+
+\tpsec{Erreurs possibles et résolution}
+\begin{raggedright}
+\begin{itemize}
+  \item \codeinline{git rebase main} ne fait rien (\texttt{Current branch aide is up to date}) : \texttt{main} n'a pas avancé ; vérifiez l'étape~3.
+  \item un conflit apparaît pendant le rebase : vous avez modifié le même endroit que \texttt{main} ; résolvez (section~3.4) puis \codeinline{git add} et \codeinline{git rebase --continue}, ou \codeinline{git rebase --abort}.
+  \item \texttt{error\string: cannot rebase\string: You have unstaged changes} : validez ou abandonnez vos modifications avant de rebaser.
+  \item vous avez rebasé \texttt{main} sur \texttt{aide} (mauvaise direction) : \verb|git reset --hard ORIG_HEAD| depuis \texttt{main} annule l'opération ; revenez sur \texttt{aide} et recommencez.
+  \item à l'étape~7 vous obtenez un commit de fusion : vous avez fusionné avant le rebase ; recommencez en faisant le rebase d'abord.
+\end{itemize}
+\end{raggedright}
+\end{tp}
+
+\begin{correction}
+\textbf{Section de licence ajoutée au README} (état final du fichier) :
+
+\myinputlisting[texte]{codes/readme-taskflow-v4.md}
+
+\textbf{Étapes 1 à 4 : deux branches qui divergent.}
+
+\begin{lstlisting}[style=terminal]
+$ git switch -c aide
+Switched to a new branch 'aide'
+$ git commit -am "Ajoute afficher_aide"
+$ git commit -am "Affiche l'aide au début de l'exemple"
+$ python3 taskflow.py
+Commandes : ajouter, lister, terminer, supprimer
+1. [x] Écrire le chapitre 2
+Total : 1 tâche(s)
+Terminées : 1
+$ git switch main
+$ git commit -am "Ajoute une section Licence au README"
+$ git log --oneline --graph --all --decorate -5
+* 0daa80b (HEAD -> main) Ajoute une section Licence au README
+| * dcab859 (aide) Affiche l'aide au début de l'exemple
+| * d9c017a Ajoute afficher_aide
+|/  
+*   ea53bf3 Merge branch 'statistiques'
+$ git branch aide-avant aide
+\end{lstlisting}
+
+\textbf{Étape 5 : la variante merge.}
+
+\begin{lstlisting}[style=terminal]
+$ git switch -c aide-merge aide-avant
+$ git merge --no-edit main
+Merge made by the 'ort' strategy.
+ README.md | 4 ++++
+ 1 file changed, 4 insertions(+)
+$ git log --oneline --graph --decorate -5
+*   9e1ae50 (HEAD -> aide-merge) Merge branch 'main' into aide-merge
+|\  
+| * 0daa80b (main) Ajoute une section Licence au README
+* | dcab859 (aide-avant, aide) Affiche l'aide au début de l'exemple
+* | d9c017a Ajoute afficher_aide
+|/  
+\end{lstlisting}
+
+Le merge a préservé les deux commits de \texttt{aide} (mêmes empreintes) et ajouté un commit de fusion.
+
+\textbf{Étape 6 : la variante rebase.}
+
+\begin{lstlisting}[style=terminal]
+$ git switch aide
+$ git rebase main
+Successfully rebased and updated refs/heads/aide.
+$ git log --format='%h %s' -2
+c590437 Affiche l'aide au début de l'exemple
+bf3ee20 Ajoute afficher_aide
+$ git rev-parse --short ORIG_HEAD
+dcab859
+$ git log --oneline --graph --all --decorate -6
+* c590437 (HEAD -> aide) Affiche l'aide au début de l'exemple
+* bf3ee20 Ajoute afficher_aide
+| *   9e1ae50 (aide-merge) Merge branch 'main' into aide-merge
+| |\  
+| |/  
+|/|   
+* | 0daa80b (main) Ajoute une section Licence au README
+| * dcab859 (aide-avant) Affiche l'aide au début de l'exemple
+\end{lstlisting}
+
+Les deux commits portent de nouvelles empreintes (\texttt{bf3ee20}, \texttt{c590437}) ; les anciens (\texttt{d9c017a}, \texttt{dcab859}) subsistent sous le nom de la sauvegarde \texttt{aide-avant}.
+\verb|ORIG_HEAD| est bien l'ancien sommet \texttt{dcab859}.
+
+\textbf{Étapes 7 et 8 : intégration en avance rapide et nettoyage.}
+
+\begin{lstlisting}[style=terminal]
+$ git switch main
+$ git merge aide
+Updating 0daa80b..c590437
+Fast-forward
+ taskflow.py | 6 ++++++
+ 1 file changed, 6 insertions(+)
+$ git log --oneline --graph --decorate -5
+* c590437 (HEAD -> main, aide) Affiche l'aide au début de l'exemple
+* bf3ee20 Ajoute afficher_aide
+* 0daa80b Ajoute une section Licence au README
+*   ea53bf3 Merge branch 'statistiques'
+|\  
+$ git branch -d aide
+Deleted branch aide (was c590437).
+$ git branch -D aide-merge aide-avant
+Deleted branch aide-merge (was 9e1ae50).
+Deleted branch aide-avant (was dcab859).
+\end{lstlisting}
+
+Après le rebase, \texttt{main} a pu avancer \emph{sans commit de fusion} : l'historique reste linéaire. La sortie du programme est la même qu'avec la variante merge : seul le \emph{graphe} diffère.
+\end{correction}
+
+%--------------------------------------------------------
+\subsection{TP 2 : nettoyer une branche avec le rebase interactif}
+
+\begin{tp}[Nettoyer une branche avec le rebase interactif]~
+
+\tpsec{Objectif}
+Transformer quatre commits désordonnés (un commit de travail, un commit de débogage, une correction de faute de frappe, un commit utile) en deux commits propres, avec le rebase interactif.
+
+\tpsec{Environnement et prérequis}
+Le TP~1 est terminé : TaskFlow contient dix-huit commits, sur \texttt{main}, avec un répertoire de travail propre. L'éditeur est configuré (chapitre~1).
+
+\tpsec{Fichiers nécessaires}
+Le fichier \texttt{taskflow.py}. Vous allez y faire quatre modifications successives, chacune dans son propre commit.
+
+\tpsec{Étapes}
+\begin{enumerate}
+  \item Créez la branche \codeinline{git switch -c tri-taches}.
+  \item \textbf{Commit 1.} Ajoutez la fonction ci-dessous (avec sa faute de frappe volontaire dans la documentation) avant le bloc \texttt{if}, puis validez avec le message \og wip tri \fg :
+\begin{lstlisting}[style=python]
+def trier_par_etat():
+    """Trie les tachs : les non terminees d'abord."""
+    taches.sort(key=lambda tache: tache["terminee"])
+\end{lstlisting}
+  \item \textbf{Commit 2.} Ajoutez tout à la fin du fichier, dans le bloc \texttt{if}, la ligne \texttt{\ \ \ \ print("DEBUG", taches)} et validez avec le message \og debug \fg.
+  \item \textbf{Commit 3.} Corrigez la documentation en \texttt{"""Trie les tâches \string: les non terminées d'abord."""} et validez avec le message \og fix typo \fg.
+  \item \textbf{Commit 4.} Dans le bloc \texttt{if}, ajoutez la ligne \texttt{\ \ \ \ trier\_par\_etat()} juste avant \texttt{lister\_taches()} et validez avec le message \og Utilise trier\_par\_etat dans l'exemple \fg.
+  \item Affichez l'historique de la branche : \verb|git log --oneline main..tri-taches|, puis lancez \codeinline{python3 taskflow.py} (la ligne \texttt{DEBUG} apparaît).
+  \item Lancez \codeinline{git rebase -i main}. Dans l'éditeur, transformez la liste ainsi :
+\begin{lstlisting}[style=texte]
+reword f6cab41 wip tri
+drop 5896200 debug
+fixup 778cc0b fix typo
+pick a74607d Utilise trier_par_etat dans l'exemple
+\end{lstlisting}
+        Enregistrez et fermez. Quand l'éditeur s'ouvre pour le \texttt{reword}, remplacez le message par \og Ajoute trier\_par\_etat \fg, enregistrez et fermez.
+  \item Vérifiez : \codeinline{git log --oneline main..tri-taches}, \codeinline{grep -c DEBUG taskflow.py}, \codeinline{python3 taskflow.py} et \verb|git diff ORIG_HEAD HEAD --stat|.
+  \item Intégrez dans \texttt{main} en avance rapide (\codeinline{git switch main} puis \codeinline{git merge tri-taches}) et supprimez la branche.
+  \item \emph{Réflexion.} Comment annuleriez-vous ce rebase si vous veniez de vous apercevoir d'une erreur ?
+\end{enumerate}
+
+\tpsec{Résultats attendus}
+\begin{raggedright}
+\begin{itemize}
+  \item étape~6 : quatre commits ; l'exécution affiche la ligne \texttt{DEBUG} ;
+  \item étape~7 : \texttt{Successfully rebased and updated refs/heads/tri-taches.} ;
+  \item étape~8 : \emph{deux} commits (\og Ajoute trier\_par\_etat \fg{} puis \og Utilise trier\_par\_etat dans l'exemple \fg) ; \codeinline{grep -c DEBUG taskflow.py} affiche \texttt{0} ; \verb|git diff ORIG_HEAD HEAD --stat| indique \texttt{1 deletion} : seule la ligne de débogage a disparu ;
+  \item étape~9 : \texttt{Fast-forward} ; \codeinline{git log --oneline} affiche vingt commits.
+\end{itemize}
+\end{raggedright}
+
+\tpsec{Vérifications à effectuer}
+\codeinline{git status} est propre, \codeinline{git branch} ne liste que \texttt{main}, l'exécution ne montre plus \texttt{DEBUG}, et la documentation de \texttt{trier\_par\_etat} ne contient plus la faute (\texttt{tachs}, \texttt{terminees}).
+
+\tpsec{Erreurs possibles et résolution}
+\begin{raggedright}
+\begin{itemize}
+  \item un conflit apparaît au rejeu du dernier commit : les modifications se chevauchent (par exemple si vous avez mis \texttt{print("DEBUG", taches)} juste à côté de la ligne ajoutée au commit~4) ; résolvez, \codeinline{git add}, \codeinline{git rebase --continue}, ou \codeinline{git rebase --abort}.
+  \item la ligne \texttt{DEBUG} est toujours là : vous avez écrit \texttt{fixup} ou \texttt{pick} sur la ligne \texttt{debug} au lieu de \texttt{drop}.
+  \item le message du premier commit n'a pas changé : vous avez laissé \texttt{pick} ; l'éditeur ne s'ouvre que pour \texttt{reword}.
+  \item l'éditeur est \texttt{vi} et vous êtes bloqué : \texttt{Échap}, puis \verb|:q!|, ce qui abandonne le rebase sans rien changer.
+  \item les empreintes de votre liste ne sont pas celles du livre : c'est normal.
+\end{itemize}
+\end{raggedright}
+\end{tp}
+
+\begin{correction}
+\textbf{Étapes 1 à 6 : une branche désordonnée.}
+
+\begin{lstlisting}[style=terminal]
+$ git switch -c tri-taches
+$ git log --oneline main..tri-taches
+a74607d Utilise trier_par_etat dans l'exemple
+778cc0b fix typo
+5896200 debug
+f6cab41 wip tri
+$ python3 taskflow.py
+Commandes : ajouter, lister, terminer, supprimer
+1. [x] Écrire le chapitre 2
+Total : 1 tâche(s)
+Terminées : 1
+DEBUG [{'titre': 'Écrire le chapitre 2', 'terminee': True}]
+\end{lstlisting}
+
+\textbf{Étape 7 : le plan et son exécution.} La liste des commandes est celle de la section~\ref{sec:interactif} (\texttt{reword}, \texttt{drop}, \texttt{fixup}, \texttt{pick}) :
+\Git\ rejoue le premier commit en ouvrant l'éditeur pour le message, saute le commit de débogage, fusionne la correction dans le premier commit sans éditeur, puis rejoue le dernier tel quel.
+
+\begin{lstlisting}[style=terminal]
+$ git rebase -i main
+[detached HEAD cb0b894] Ajoute trier_par_etat
+ Date: Tue Nov 24 09:00:00 2026 +0100
+ 1 file changed, 5 insertions(+)
+Successfully rebased and updated refs/heads/tri-taches.
+\end{lstlisting}
+
+\textbf{Étape 8 : le résultat.}
+
+\begin{lstlisting}[style=terminal]
+$ git log --oneline main..tri-taches
+68a5e32 Utilise trier_par_etat dans l'exemple
+6b97539 Ajoute trier_par_etat
+$ grep -c DEBUG taskflow.py
+0
+$ python3 taskflow.py
+Commandes : ajouter, lister, terminer, supprimer
+1. [x] Écrire le chapitre 2
+Total : 1 tâche(s)
+Terminées : 1
+$ git diff ORIG_HEAD HEAD --stat
+ taskflow.py | 1 -
+ 1 file changed, 1 deletion(-)
+$ sed -n '/def trier_par_etat/,/^$/p' taskflow.py
+def trier_par_etat():
+    """Trie les tâches : les non terminées d'abord."""
+    taches.sort(key=lambda tache: tache["terminee"])
+\end{lstlisting}
+
+Le premier commit contient la fonction \emph{avec la documentation corrigée} (la correction \texttt{fix typo} y a été fusionnée) ; le commit \texttt{debug} a disparu. La comparaison avec l'ancien sommet (\verb|ORIG_HEAD|) ne montre qu'\emph{une ligne supprimée} :
+c'est la preuve que \emph{seul le débogage} a été retiré, rien d'autre.
+
+\textbf{Étape 9 et réflexion.}
+
+\begin{lstlisting}[style=terminal]
+$ git switch main
+$ git merge tri-taches
+Updating c590437..68a5e32
+Fast-forward
+ taskflow.py | 6 ++++++
+ 1 file changed, 6 insertions(+)
+$ git branch -d tri-taches
+Deleted branch tri-taches (was 68a5e32).
+$ git log --oneline | wc -l
+20
+\end{lstlisting}
+
+Pour annuler le rebase juste après l'avoir terminé : \verb|git reset --hard ORIG_HEAD| (ici sur la branche \texttt{tri-taches}, avant l'intégration). Plus tard, le reflog garde la trace de chaque étape du rebase
+(\texttt{rebase (reword)}, \texttt{rebase (fixup)}, \texttt{rebase (finish)}\dots) et de l'ancien sommet \texttt{a74607d}, avec lequel on peut recréer une branche.
+\end{correction}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Pièges et bonnes pratiques}
+
+Les erreurs ci-dessous sont classées par gravité croissante.
+
+\begin{pieges}
+\textbf{Erreurs sans gravité (mais coûteuses en temps).}
+\begin{itemize}
+  \item \textbf{Rebaser dans la mauvaise direction.} \codeinline{git rebase main} se lance \emph{depuis la branche à rebaser}. Depuis \texttt{main}, vous rebasez \texttt{main}. Vérifiez la branche courante avec \codeinline{git branch}.
+  \item \textbf{Confondre} \texttt{squash} \textbf{et} \texttt{fixup}\textbf{.} \texttt{squash} propose de combiner les messages (éditeur) ; \texttt{fixup} les jette. Si le message du second commit est inutile (\og fix typo \fg), prenez \texttt{fixup}.
+  \item \textbf{Lire la liste du rebase interactif à l'envers.} Elle est du plus ancien au plus récent ; \texttt{squash} et \texttt{fixup} fusionnent dans la ligne \emph{au-dessus}.
+  \item \textbf{Oublier que ours et theirs sont inversés} pendant un rebase, et écraser sa propre version.
+  \item \textbf{Prendre un rebase interrompu pour un état normal.} Tant que \codeinline{git status} annonce \texttt{rebase in progress}, terminez (\codeinline{--continue}) ou abandonnez (\codeinline{--abort}) : ne travaillez pas à côté.
+\end{itemize}
+
+\textbf{Erreurs pouvant entraîner une perte de données.}
+\begin{itemize}
+  \item \textbf{Supprimer une ligne du plan sans le vouloir} : le commit est perdu (\emph{If you remove a line here THAT COMMIT WILL BE LOST}). Préférez \texttt{drop}, explicite.
+  \item \codeinline{git rebase --skip} : abandonne définitivement les modifications du commit en cours.
+  \item \textbf{Résoudre un conflit de rebase en écrasant une version sans la lire.}
+  \item \textbf{Réécrire sans sauvegarde} : une branche \codeinline{git branch sauvegarde} avant de commencer coûte une seconde et vous sauve d'une erreur.
+  \item \textbf{Compter sur le reflog pour toujours} : il est local et ses entrées expirent (chapitre~3).
+  \item \textbf{Rebaser une branche partagée} (section~\ref{sec:publie}) : doublons, conflits et pertes de travail pour les collègues.
+\end{itemize}
+
+\textbf{Mauvaises pratiques présentant un risque de sécurité ou de qualité.}
+\begin{itemize}
+  \item \textbf{Croire qu'un rebase efface un secret publié.} Réécrire l'historique local ne retire rien des copies déjà publiées. Si un secret a été publié, changez-le (chapitres~10 et~12).
+  \item \textbf{Publier de force sans précaution} (\codeinline{git push --force}) : écrase le travail des autres. Préférez \codeinline{--force-with-lease} (chapitre~6) et protégez \texttt{main} (chapitre~11).
+  \item \textbf{Ne pas relancer les tests après un rebase.} Un commit rejoué peut ne plus compiler ou casser un test, sans qu'aucun conflit n'ait été signalé.
+  \item \textbf{Réécrire des commits signés} sans mesurer que la signature sera perdue ou invalide.
+  \item \textbf{Utiliser} \codeinline{git merge --squash} \textbf{pour « faire disparaître » des commits embarrassants} dans une branche déjà partagée : les copies des autres contiennent encore ces commits.
+\end{itemize}
+\end{pieges}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Quiz d'auto-évaluation}
+
+\begin{quiz}
+Chaque question n'a qu'une seule bonne réponse. Répondez d'abord de tête, puis lisez la correction.
+
+\begin{qcm}
+Après \codeinline{git rebase main} sur la branche \texttt{aide}, que sont devenus les anciens commits de \texttt{aide} ?
+\begin{choix}
+  \item Ils ont été modifiés sur place : leurs empreintes sont inchangées.
+  \item Ils existent toujours dans la base de données, mais plus aucune branche ne les désigne ; \texttt{aide} désigne de nouveaux commits aux empreintes différentes.
+  \item Ils ont été supprimés définitivement.
+  \item Ils ont été fusionnés dans un commit de fusion.
+\end{choix}
+\begin{reponse}{B}
+Un commit est immuable : le rebase en crée de nouveaux (autre parent, donc autre empreinte). Les anciens ne sont plus référencés par la branche mais restent récupérables, par exemple avec le reflog ou \verb|ORIG_HEAD|.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+Pour mettre à jour une branche de fonctionnalité \texttt{aide} avec les nouveautés de \texttt{main} par rebase, quelle séquence est correcte ?
+\begin{choix}
+  \item \codeinline{git switch main} puis \codeinline{git rebase aide}
+  \item \codeinline{git switch aide} puis \codeinline{git rebase main}
+  \item \codeinline{git switch aide} puis \codeinline{git merge --abort}
+  \item \codeinline{git switch main} puis \codeinline{git reset --hard aide}
+\end{choix}
+\begin{reponse}{B}
+On se place sur la branche à rebaser (\texttt{aide}) et l'on indique la nouvelle base (\texttt{main}) : \codeinline{git rebase main}. La proposition A rebase \texttt{main}, ce qui est presque toujours une erreur.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+Dans la liste d'un rebase interactif, quelle commande fusionne un commit dans le précédent \emph{en jetant son message} ?
+\begin{choix}
+  \item \texttt{pick}
+  \item \texttt{reword}
+  \item \texttt{squash}
+  \item \texttt{fixup}
+\end{choix}
+\begin{reponse}{D}
+\texttt{fixup} regroupe le commit dans le précédent et ne garde que le message du précédent. \texttt{squash} regroupe aussi, mais propose de combiner les deux messages ; \texttt{reword} ne change que le message ; \texttt{pick} garde le commit.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+Un rebase s'arrête sur un conflit. Vous l'avez résolu et indexé le fichier. Quelle commande poursuit l'opération ?
+\begin{choix}
+  \item \codeinline{git commit}
+  \item \codeinline{git rebase --continue}
+  \item \codeinline{git merge --continue}
+  \item \codeinline{git rebase --skip}
+\end{choix}
+\begin{reponse}{B}
+Le rebase conclut lui-même le commit en cours : on utilise \codeinline{git rebase --continue}. \codeinline{--skip} abandonnerait au contraire les modifications du commit, et \codeinline{--abort} annulerait tout le rebase.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+Pourquoi ne faut-il pas rebaser une branche que des collègues ont déjà récupérée ?
+\begin{choix}
+  \item Parce que le rebase est interdit par \Git\ sur une branche publique.
+  \item Parce que le rebase supprime la branche des collègues.
+  \item Parce que le rebase crée de nouveaux commits : leur copie et la vôtre divergent, et la réunion produit des doublons ou des conflits.
+  \item Parce que le rebase ne fonctionne qu'avec une seule branche.
+\end{choix}
+\begin{reponse}{C}
+\Git\ n'interdit rien, mais deux versions du même travail coexistent après un rebase. Au moment de les réunir, \Git\ ne reconnaît pas qu'elles représentent la même chose.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+Après \codeinline{git merge --squash feature} puis un commit, que dit \Git\ de la branche \texttt{feature} ?
+\begin{choix}
+  \item Qu'elle est entièrement fusionnée : \codeinline{git branch -d feature} la supprime sans problème.
+  \item Qu'elle n'est pas fusionnée : le commit créé n'a aucun lien avec ses commits, \codeinline{git branch -d} refuse.
+  \item Qu'elle a été renommée.
+  \item Qu'elle est devenue la branche courante.
+\end{choix}
+\begin{reponse}{B}
+Le commit de squash est un commit ordinaire à un seul parent. Les commits de \texttt{feature} ne sont donc pas des ancêtres de \texttt{main} : \Git\ considère la branche comme non fusionnée.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+Vous venez de terminer un rebase et vous vous apercevez d'une erreur. Quelle commande rétablit immédiatement l'ancien état de la branche ?
+\begin{choix}
+  \item \codeinline{git rebase --continue}
+  \item \verb|git reset --hard ORIG_HEAD|
+  \item \codeinline{git clean -f}
+  \item \codeinline{git merge --abort}
+\end{choix}
+\begin{reponse}{B}
+Après un rebase, \verb|ORIG_HEAD| désigne l'ancien sommet de la branche ; \verb|git reset --hard ORIG_HEAD| y ramène la branche (à condition de n'avoir rien fait d'autre entre-temps). Plus tard, le reflog permet la même opération.
+\end{reponse}
+\end{qcm}
+\end{quiz}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Synthèse}
+
+\begin{resume}
+\begin{itemize}
+  \item Un commit est \textbf{immuable} : « réécrire l'historique » consiste à créer \textbf{de nouveaux commits} (nouvelles empreintes, en cascade sur les descendants) et à déplacer une branche. Les anciens restent dans le reflog.
+  \item \codeinline{git commit --amend} remplace le dernier commit (message ou fichier oublié).
+  \item \codeinline{git rebase base} \textbf{rejoue} les commits de la branche courante au sommet de \emph{base}, sans commit de fusion. Les conflits sont résolus commit par commit, avec \codeinline{--continue}, \codeinline{--skip} ou \codeinline{--abort}. Pendant un rebase, \textbf{ours et theirs sont inversés}.
+  \item \textbf{Merge} conserve l'historique et le contexte (commits de fusion) ; \textbf{rebase} le rend linéaire en le réécrivant. Les deux se combinent : rebase d'une branche privée, puis fusion en avance rapide.
+  \item Le \textbf{rebase interactif} (\codeinline{git rebase -i}) permet de \texttt{reword}, \texttt{edit}, \texttt{drop}, \texttt{squash}, \texttt{fixup} et de réordonner les commits.
+  \item \textbf{Squash} : rebase interactif, \codeinline{--fixup} avec \codeinline{--autosquash}, \codeinline{git merge --squash} (la branche reste « non fusionnée » pour \Git), \codeinline{git reset --soft}.
+  \item \textbf{Règle d'or} : ne jamais réécrire des commits déjà partagés. Avant de réécrire : branche de sauvegarde, répertoire propre, tests, et sorties de secours (\codeinline{--abort}, \verb|ORIG_HEAD|, reflog).
+\end{itemize}
+\end{resume}
+
+\textbf{Aide-mémoire des commandes du chapitre.}
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}p{7.9cm}p{7.0cm}@{}}
+\toprule
+\textbf{Commande} & \textbf{Rôle}\\
+\midrule
+\codeinline{git commit --amend --no-edit} & Remplace le dernier commit, message conservé.\\
+\codeinline{git commit --amend -m "message"} & Remplace le dernier commit, nouveau message.\\
+\codeinline{git rebase base} & Rejoue la branche courante sur \emph{base}.\\
+\codeinline{git rebase --continue} \emph{ou} \codeinline{--skip} \emph{ou} \codeinline{--abort} & Poursuit, saute, ou abandonne un rebase interrompu.\\
+\verb|git rebase -i HEAD~3| & Édite interactivement les trois derniers commits.\\
+\codeinline{git rebase -i --root} & Édite l'historique depuis le tout premier commit.\\
+\codeinline{git commit --fixup=commit} & Prépare une correction pour un commit précis.\\
+\codeinline{git rebase -i --autosquash base} & Range automatiquement les commits fixup.\\
+\codeinline{git merge --squash branche} & Applique une branche en un seul commit à valider.\\
+\verb|git reset --hard ORIG_HEAD| & Annule un rebase juste terminé.\\
+\verb|git diff ORIG_HEAD HEAD| & Compare avant et après une réécriture.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\begin{biblio}
+  \item \textbf{Pro Git} (S. Chacon, B. Straub), édition française :
+  \href{https://git-scm.com/book/fr/v2/Les-branches-avec-Git-Rebaser-Rebasing}{3.6 Rebaser} (dont la section sur les dangers du rebasage) ;
+  \href{https://git-scm.com/book/fr/v2/Utilitaires-Git-R\%C3\%A9\%C3\%A9crire-l\%E2\%80\%99historique}{7.6 Réécrire l'historique} ;
+  \href{https://git-scm.com/book/fr/v2/Les-bases-de-Git-Annuler-des-actions}{2.4 Annuler des actions} (\codeinline{git commit --amend}).
+  \item Documentation officielle de Git :
+  \href{https://git-scm.com/docs/git-rebase}{git-rebase},
+  \href{https://git-scm.com/docs/git-commit}{git-commit},
+  \href{https://git-scm.com/docs/git-merge}{git-merge},
+  \href{https://git-scm.com/docs/git-reflog}{git-reflog} et
+  \href{https://git-scm.com/docs/git-cherry-pick}{git-cherry-pick}.
+\end{biblio}
+
+\finchapitre
+\end{document}

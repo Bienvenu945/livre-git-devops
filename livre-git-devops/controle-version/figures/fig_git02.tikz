@@ -1,0 +1,17 @@
+\begin{tikzpicture}[font=\small]
+\node[zone, minimum width=3.6cm, minimum height=2cm] (T) at (0,0)
+  {\textbf{Répertoire}\\[-1pt]\textbf{de travail}\\[-1pt]{\footnotesize fichiers que l'on édite}};
+\node[zonebleue, minimum width=3.6cm, minimum height=2cm] (I) at (5.4,0)
+  {\textbf{Zone de}\\[-1pt]\textbf{préparation}\\[-1pt]{\footnotesize (staging area, index)}};
+\node[zonevert, minimum width=3.6cm, minimum height=2cm] (R) at (10.8,0)
+  {\textbf{Dépôt Git}\\[-1pt]{\footnotesize dossier \texttt{.git}}\\[-1pt]{\footnotesize historique des commits}};
+% états
+\node[above=0.25cm of T, font=\footnotesize\itshape] {état : modifié};
+\node[above=0.25cm of I, font=\footnotesize\itshape] {état : indexé (staged)};
+\node[above=0.25cm of R, font=\footnotesize\itshape] {état : validé (committed)};
+% transitions
+\draw[lien] (T.east) -- node[commande, above] {git add} (I.west);
+\draw[lien] (I.east) -- node[commande, above] {git commit} (R.west);
+\draw[lien, dashed] (R.south) -- ++(0,-1.5) -| (T.south);
+\node[commande] at ($(T.south)!0.5!(R.south)+(0,-1.5)$) {extraction d'une version du projet (checkout)};
+\end{tikzpicture}

@@ -1,0 +1,14 @@
+\begin{tikzpicture}[font=\small]
+\foreach \i/\hs in {1/858d3a1, 2/c59fe3c, 3/014d13d}{
+  \node[zone, minimum width=2.4cm, minimum height=1.2cm, font=\footnotesize] (C\i) at ({(\i-1)*3.6},0) {\texttt{\hs}};
+}
+\draw[lien] (C2.west) -- (C1.east);
+\draw[lien] (C3.west) -- (C2.east);
+\node[commande, draw=vertgit, fill=vertgit!15, rounded corners=2pt, inner sep=3pt] (BM) at (3.6,1.9) {main};
+\node[commande, draw=vertgit, fill=vertgit!15, rounded corners=2pt, inner sep=3pt] (BE) at (7.2,1.9) {essai};
+\node[commande, draw=bleunuit, fill=white, rounded corners=2pt, inner sep=3pt] (BH) at (7.2,3.3) {HEAD};
+\draw[lienvert] (BM) -- (C2.north);
+\draw[lienvert] (BE) -- (C3.north);
+\draw[lien] (BH) -- (BE);
+\node[font=\scriptsize\itshape, text=bleumoyen] at (3.6,-1.1) {une branche est un fichier de 41 octets : l'empreinte d'un commit};
+\end{tikzpicture}

@@ -1,0 +1,22 @@
+\begin{tikzpicture}[font=\small]
+\def\marqg{\texttt{\string<{}\string<{}\string<{}\string<{}\string<{}\string<{}\string<}}
+\def\marqd{\texttt{\string>{}\string>{}\string>{}\string>{}\string>{}\string>{}\string>}}
+\node[zone, minimum width=4.6cm, minimum height=1.2cm, font=\footnotesize] (BA) at (0,2.2)
+  {\textbf{1 : ancêtre commun}\\[-1pt]\texttt{Plat \string: poulet}};
+\node[zonebleue, minimum width=4.6cm, minimum height=1.2cm, font=\footnotesize] (OU) at (0,0)
+  {\textbf{2 : ours (branche courante)}\\[-1pt]\texttt{Plat \string: poisson}};
+\node[zonevert, minimum width=4.6cm, minimum height=1.2cm, font=\footnotesize] (TH) at (0,-2.2)
+  {\textbf{3 : theirs (branche fusionnée)}\\[-1pt]\texttt{Plat \string: tofu}};
+\node[zone, fill=white, align=left, text width=5.6cm, font=\ttfamily\footnotesize, minimum height=3.6cm] (FI) at (9.4,0)
+  {Entree \string: salade\\
+   \marqg{} HEAD\\
+   Plat \string: poisson\\
+   =======\\
+   Plat \string: tofu\\
+   \marqd{} vegetarien\\
+   Dessert \string: fruits};
+\draw[lien] (BA.east) -- ++(1.0,0) |- ($(FI.west)+(0,0.9)$);
+\draw[lien] (OU.east) -- (FI.west);
+\draw[lien] (TH.east) -- ++(1.0,0) |- ($(FI.west)+(0,-0.9)$);
+\node[font=\scriptsize\itshape, text=bleumoyen, align=center] at (9.4,-2.4) {fichier du répertoire de travail\\pendant le conflit};
+\end{tikzpicture}

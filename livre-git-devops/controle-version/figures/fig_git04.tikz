@@ -1,0 +1,12 @@
+\begin{tikzpicture}[font=\small]
+\node[zone, minimum width=10cm, minimum height=1.7cm, align=left, text width=9.5cm] (SYS) at (0,0)
+  {\textbf{Niveau système}\\[-1pt]\texttt{/etc/gitconfig}\\[-1pt]{\footnotesize option \texttt{-{}-system} : tous les utilisateurs de la machine}};
+\node[zonebleue, minimum width=10cm, minimum height=1.7cm, align=left, text width=9.5cm] (GLO) at (0,-2.9)
+  {\textbf{Niveau utilisateur}\\[-1pt]\texttt{\home/.gitconfig} ou \texttt{\home/.config/git/config}\\[-1pt]{\footnotesize option \texttt{-{}-global} : tous vos dépôts}};
+\node[zonevert, minimum width=10cm, minimum height=1.7cm, align=left, text width=9.5cm] (LOC) at (0,-5.8)
+  {\textbf{Niveau dépôt}\\[-1pt]\texttt{.git/config}\\[-1pt]{\footnotesize option \texttt{-{}-local} (par défaut) : ce seul dépôt}};
+\draw[lien] (SYS.south) -- node[commande, right=3pt] {est écrasé par} (GLO.north);
+\draw[lien] (GLO.south) -- node[commande, right=3pt] {est écrasé par} (LOC.north);
+\draw[-{Stealth[length=3mm]}, very thick, vertgit] (6.0,0.6) -- (6.0,-6.4);
+\node[font=\footnotesize, text=vertgit, rotate=90, anchor=south] at (6.05,-2.9) {priorité croissante};
+\end{tikzpicture}

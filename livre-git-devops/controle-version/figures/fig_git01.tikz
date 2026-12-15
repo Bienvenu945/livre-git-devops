@@ -1,0 +1,20 @@
+\begin{tikzpicture}[font=\small]
+% --- Panneau de gauche : système centralisé ---
+\node[titrepanneau] at (-3.4,4.9) {Système centralisé};
+\node[zone, minimum width=4cm] (S) at (-3.4,3.4) {\textbf{Serveur central}\\[-1pt]{\footnotesize historique unique}};
+\foreach \i/\x in {1/-6.2, 2/-3.4, 3/-0.6}{
+  \node[zonepetite, minimum width=2.6cm, minimum height=1.4cm] (A\i) at (\x,0.5) {\textbf{Poste \i}\\[-1pt]{\scriptsize copie de travail}};
+  \draw[lien double] (A\i.north) -- (S);
+}
+% --- séparation ---
+\draw[dashed, gray] (0.95,-0.5) -- (0.95,5.2);
+% --- Panneau de droite : système distribué ---
+\node[titrepanneau] at (5.45,4.9) {Système distribué};
+\node[zonevert, minimum width=4cm] (D) at (5.45,3.4) {\textbf{Dépôt partagé}\\[-1pt]{\footnotesize (convention d'équipe)}};
+\foreach \i/\x in {1/2.65, 2/5.45, 3/8.25}{
+  \node[zonevert, font=\footnotesize, minimum width=2.6cm, minimum height=1.4cm] (B\i) at (\x,0.5) {\textbf{Poste \i}\\[-1pt]{\scriptsize historique complet}\\[-2pt]{\scriptsize + copie de travail}};
+  \draw[lien double] (B\i.north) -- (D);
+}
+\draw[lien double, dashed] (B1.east) -- (B2.west);
+\draw[lien double, dashed] (B2.east) -- (B3.west);
+\end{tikzpicture}

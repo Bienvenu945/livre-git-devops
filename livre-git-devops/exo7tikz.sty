@@ -1,0 +1,28 @@
+% \mainfolder est ../ si compilation d'un chapitre, sinon c'est vide
+\ProvidesPackage{\mainfolder exo7tikz}
+% --------------------------------------------------------------------
+% Styles TikZ communs à toutes les figures du livre.
+% (Ce fichier est référencé par exo7book-common.sty comme dans le modèle Exo7 ;
+%  la version Exo7 d'origine n'étant pas fournie, il est recréé ici.)
+% Les couleurs bleunuit, bleumoyen, vertgit, grisclair... sont définies
+% dans exo7book-common.sty avant le chargement de ce fichier.
+% --------------------------------------------------------------------
+\tikzset{
+  % rectangle de base : une « zone » ou une « machine »
+  zone/.style={draw=bleunuit, fill=grisclair, rounded corners=3pt, thick,
+    minimum width=3.2cm, minimum height=1.4cm, align=center, font=\small},
+  zonevert/.style={zone, draw=vertgit, fill=vertgit!12},
+  zonebleue/.style={zone, draw=bleumoyen, fill=bleumoyen!10},
+  zonepetite/.style={zone, minimum width=2.6cm, minimum height=1.1cm, font=\footnotesize},
+  % flèches
+  lien/.style={-{Stealth[length=2.6mm]}, thick, bleumoyen},
+  lienvert/.style={-{Stealth[length=2.6mm]}, thick, vertgit},
+  lien double/.style={{Stealth[length=2.6mm]}-{Stealth[length=2.6mm]}, thick, bleumoyen},
+  % étiquette de commande posée sur une flèche
+  commande/.style={font=\footnotesize\ttfamily, fill=white, inner sep=1.5pt, text=bleunuit},
+  % titre de panneau
+  titrepanneau/.style={font=\bfseries\small, text=bleunuit},
+  % commit : un rond dans un graphe d'historique
+  commit/.style={circle, draw=bleunuit, fill=white, thick, minimum size=7mm,
+    inner sep=0pt, font=\scriptsize},
+}

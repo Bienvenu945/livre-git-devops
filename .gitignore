@@ -16,4 +16,4 @@
 *.kate-swp
 
 # PDF compilés (à décommenter si vous ne voulez pas versionner les PDF)
-# *.pdf
+*.pdf
