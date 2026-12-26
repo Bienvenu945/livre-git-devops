@@ -11,9 +11,9 @@ L'ouvrage est progressif : il part des fondations du contrôle de version distri
 | 1 — Fondations de Git | 01 — Philosophie du contrôle de version distribué | Rédigé |
 | 1 — Fondations de Git | 02 — Cycle de vie des fichiers et premiers commits | Rédigé |
 | 1 — Fondations de Git | 03 — Annulation et récupération des modifications | Rédigé |
-| 2 — Gestion des branches | 04 — Branches, fusion et résolution de conflits | À venir |
-| 2 — Gestion des branches | 05 — Réécriture de l'historique | À venir |
-| 3 — Collaboration avec GitHub | 06 — Dépôts distants et authentification | À venir |
+| 2 — Gestion des branches | 04 — Branches, fusion et résolution de conflits | Rédigé |
+| 2 — Gestion des branches | 05 — Réécriture de l'historique | Rédigé |
+| 3 — Collaboration avec GitHub | 06 — Dépôts distants et authentification | Rédigé |
 | 3 — Collaboration avec GitHub | 07 — Pull Requests, Forks, Issues | À venir |
 | 4 — Automatisation avec GitHub Actions | 08 — Anatomie d'un workflow et syntaxe YAML | À venir |
 | 4 — Automatisation avec GitHub Actions | 09 — Intégration continue | À venir |
@@ -48,9 +48,18 @@ livre-git-devops/
 │   ├── ch_annulation.tex        Chapitre 03
 │   ├── figures/
 │   └── codes/
-├── branches/                     Chapitre 04 (à venir)
-├── rebase/                        Chapitre 05 (à venir)
-├── depots-distants/              Chapitre 06 (à venir)
+├── branches/
+│   ├── ch_branches.tex          Chapitre 04
+│   ├── figures/
+│   └── codes/
+├── rebase/
+│   ├── ch_rebase.tex            Chapitre 05
+│   ├── figures/
+│   └── codes/
+├── depots-distants/
+│   ├── ch_depots_distants.tex   Chapitre 06
+│   ├── figures/
+│   └── codes/
 ├── collaboration/                 Chapitre 07 (à venir)
 ├── workflows/                     Chapitre 08 (à venir)
 ├── integration-continue/          Chapitre 09 (à venir)

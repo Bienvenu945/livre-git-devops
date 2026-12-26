@@ -1,0 +1,1807 @@
+\documentclass[class=report,12pt,crop=false]{standalone}
+\usepackage[screen]{../exo7book}
+
+\begin{document}
+
+%====================================================================
+\chapitre{Dépôts distants et authentification SSH/HTTPS}
+%====================================================================
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Introduction}
+
+%--------------------------------------------------------
+\subsection{Le problème}
+
+Depuis le chapitre~1, tout ce que nous avons fait se passe sur \emph{une seule machine}. L'historique de TaskFlow vit dans le dossier \texttt{.git} d'un seul ordinateur :
+si le disque tombe en panne, si l'ordinateur est volé ou si le dossier est supprimé par erreur, vingt commits disparaissent avec lui. Et personne d'autre que vous ne peut y contribuer.
+Trois questions se posent alors.
+\begin{itemize}
+  \item Comment \emph{placer une copie} de son dépôt ailleurs, en lieu sûr, et la tenir à jour ?
+  \item Comment \emph{récupérer le travail} d'un collègue, et lui transmettre le sien, sans s'écraser mutuellement ?
+  \item Comment \emph{prouver son identité} auprès du service d'hébergement, sans exposer de secret ?
+\end{itemize}
+
+Les deux premières questions relèvent des \emph{dépôts distants} (\codeinline{git remote}, \codeinline{git clone}, \codeinline{git push}, \codeinline{git fetch}, \codeinline{git pull}). La troisième relève de l'\emph{authentification} : mot de passe, jeton d'accès, clé SSH.
+Ce chapitre traite les deux, car l'une ne va pas sans l'autre : un dépôt distant que l'on ne sait pas atteindre en sécurité est inutilisable, et un accès mal protégé est une faille.
+
+%--------------------------------------------------------
+\subsection{Le contexte professionnel}
+
+Dans toute équipe, il existe un dépôt \emph{de référence} hébergé sur un serveur (le plus souvent sur \GitHub, ou sur une instance d'entreprise). Chaque développeur en possède une copie complète ;
+il récupère les nouveautés plusieurs fois par jour (\codeinline{git fetch}, \codeinline{git pull}) et publie son travail dès qu'il est prêt (\codeinline{git push}).
+Les revues de code (chapitre~7), l'intégration continue (chapitres~8 et~9) et le déploiement (chapitre~10) s'appuient tous sur ce dépôt de référence.
+
+L'authentification est, elle, l'un des principaux points d'entrée des incidents de sécurité : un jeton d'accès publié par erreur, une clé privée copiée sur un ordinateur partagé, un mot de passe enregistré en clair.
+Savoir configurer un accès \emph{sûr} fait partie des compétences professionnelles de base.
+
+%--------------------------------------------------------
+\subsection{Prérequis et fil conducteur}
+
+\textbf{Prérequis.} Les chapitres~1 à~5 : commits, branches, fusion, conflits, réécriture de l'historique (en particulier la règle de prudence du chapitre~5 : ne jamais réécrire ce qui est partagé).
+Le dépôt TaskFlow doit contenir les vingt commits de la fin du chapitre~5, sur \texttt{main}, avec un répertoire de travail propre.
+Il faut aussi un \textbf{compte \GitHub} gratuit (avec une adresse de courriel vérifiée) et un terminal avec accès à Internet.
+Sous Windows, utilisez \emph{Git Bash} (installé avec Git) : les commandes de ce chapitre y sont identiques.
+
+\textbf{Fil conducteur.} Alice crée sur \GitHub\ un dépôt \texttt{alice-martin/taskflow} et y publie TaskFlow, d'abord avec un jeton d'accès (HTTPS), puis avec une clé SSH.
+Pour simuler un collègue, elle crée une \emph{seconde copie} du dépôt dans un autre dossier, qui joue le rôle de Bob (\texttt{Bob Durand}) : les deux copies échangent via \GitHub, provoquent une divergence, la résolvent et partagent une branche.
+À la fin du chapitre, TaskFlow compte vingt-quatre commits, publiés sur \GitHub, et la branche \texttt{main} se termine ainsi :
+
+\begin{lstlisting}[style=terminal]
+1127ce6 Ajoute un fichier d'exemples
+a0a4c8c Ajoute renommer_tache
+4eb81f3 Ajoute une section Contribuer au README
+9a58b42 Ajoute le lien du dépôt GitHub au README
+68a5e32 Utilise trier_par_etat dans l'exemple
+6b97539 Ajoute trier_par_etat
+\end{lstlisting}
+
+Les empreintes et les nombres d'objets sont ceux d'une exécution réelle sur une reconstitution de TaskFlow : \textbf{les vôtres seront différents}.
+Le nom \texttt{alice-martin} est fictif : remplacez-le partout par \emph{votre} identifiant \GitHub. Les chapitres~7 et suivants partent de cet état.
+
+\textbf{Place dans le livre.} Ce chapitre rend le travail collaboratif possible ; le chapitre~7 ajoutera les \emph{forks} et les Pull Requests, le chapitre~10 les secrets de \GitHub\ Actions
+(qui prolongent les règles de ce chapitre sur les identifiants), et le chapitre~11 la protection des branches, qui encadrera les poussées sur \texttt{main}.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Objectifs pédagogiques}
+
+\begin{objectifs}
+À la fin de ce chapitre, vous saurez :
+\begin{enumerate}
+  \item \textbf{expliquer} ce qu'est un dépôt distant, une branche de suivi à distance et ce que désigne le nom \texttt{origin} ;
+  \item \textbf{cloner}, \textbf{publier}, \textbf{récupérer} et \textbf{synchroniser} un dépôt avec \codeinline{git clone}, \codeinline{git push}, \codeinline{git fetch} et \codeinline{git pull}, et \textbf{distinguer} \texttt{fetch} de \texttt{pull} ;
+  \item \textbf{diagnostiquer} un \texttt{push} rejeté et une divergence, et \textbf{choisir} entre fusion, rebase et \codeinline{--force-with-lease} ;
+  \item \textbf{configurer} une authentification \textbf{HTTPS} avec un jeton à portée limitée et une authentification \textbf{SSH} (génération, installation et vérification de la clé) ;
+  \item \textbf{appliquer} les règles de gestion sûre des identifiants : permissions minimales, expiration, jamais de secret dans un dépôt, adresse de courriel de substitution.
+\end{enumerate}
+\end{objectifs}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Cours théorique}
+
+%--------------------------------------------------------
+\subsection{Qu'est-ce qu'un dépôt distant ?}\label{sec:distant}
+
+\begin{definition}[Dépôt distant]
+Un \defi{dépôt distant} (\emph{remote repository}) est un dépôt \Git\ hébergé \emph{ailleurs} que dans votre dossier de travail : sur un serveur d'Internet (\GitHub, GitLab\dots), sur le réseau d'une entreprise, ou même dans un autre dossier de votre disque.
+Votre dépôt local échange des commits avec lui, dans les deux sens.
+\end{definition}
+
+\Git\ n'a pas d'architecture « client-serveur » au sens strict : le « serveur » est un dépôt \Git\ \emph{ordinaire}, qui contient tout l'historique, comme le vôtre.
+La seule différence est qu'il est le plus souvent \defi{nu} (\emph{bare}) : il ne possède pas de répertoire de travail, seulement la base de données des objets, puisque personne n'y édite de fichiers
+(\codeinline{git init --bare} crée un tel dépôt ; nous nous en servirons dans les démonstrations). Chaque développeur possède l'historique complet (chapitre~1) : si le serveur disparaît, n'importe quelle copie peut le remplacer.
+
+\figurelegende{fig_distants01}{Un dépôt distant « origin » et deux dépôts locaux : les postes ne communiquent entre eux qu'à travers le dépôt distant.}{fig:distants-archi}
+
+Le dépôt distant principal s'appelle, \emph{par convention}, \texttt{origin} (ce nom n'a rien de magique : c'est celui que \codeinline{git clone} choisit par défaut, section~\ref{sec:clone}).
+Un dépôt distant n'est \textbf{pas une sauvegarde automatique} : rien n'y est envoyé tant que vous n'avez pas lancé \codeinline{git push}, et rien n'en vient tant que vous n'avez pas lancé \codeinline{git fetch} ou \codeinline{git pull}.
+
+Un dépôt distant se désigne par une \textbf{URL}. Trois formes sont utilisées dans ce livre :
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}p{1.7cm}p{8.3cm}p{4.4cm}@{}}
+\toprule
+\textbf{Forme} & \textbf{Exemple} & \textbf{Transport et accès}\\
+\midrule
+HTTPS & \texttt{https\string://github.com/alice-martin/taskflow.git} & HTTPS ; jeton d'accès (section~\ref{sec:https}).\\
+SSH & \texttt{git@github.com\string:alice-martin/taskflow.git} & SSH ; clé privée (section~\ref{sec:ssh}).\\
+Local & \texttt{/tmp/serveur/carnet.git} & Système de fichiers ; utilisé dans les démonstrations, sans réseau.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Rappelons la distinction du chapitre~1 : \Git\ est l'outil de gestion de versions, \GitHub\ est un \emph{service d'hébergement} qui ajoute des comptes, des droits d'accès, des Pull Requests et l'automatisation (chapitres~7 à~13).
+Tout ce qui concerne \codeinline{push}, \codeinline{fetch} et \codeinline{clone} fonctionne de la même façon avec n'importe quel hébergeur.
+
+%--------------------------------------------------------
+\subsection{Gérer les dépôts distants : git remote}\label{sec:remote}
+
+\textbf{Syntaxe.} \codeinline{git remote} \emph{sous-commande} \emph{arguments}. Un dépôt distant est enregistré dans votre dépôt local sous un \emph{nom} (\texttt{origin}) associé à une \emph{URL}.
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{7.0cm}p{7.4cm}@{}}
+\toprule
+\textbf{Commande} & \textbf{Effet}\\
+\midrule
+\codeinline{git remote} & Liste les noms des dépôts distants enregistrés.\\
+\codeinline{git remote -v} & Liste les noms et les URL (une ligne pour \texttt{fetch}, une pour \texttt{push}).\\
+\codeinline{git remote add nom url} & Enregistre un dépôt distant sous ce nom.\\
+\codeinline{git remote rename ancien nouveau} & Renomme le dépôt distant et ses branches de suivi.\\
+\codeinline{git remote set-url nom url} & Change l'URL (par exemple de HTTPS vers SSH).\\
+\codeinline{git remote remove nom} & Oublie ce dépôt distant et ses branches de suivi (\codeinline{rm} est un synonyme).\\
+\codeinline{git remote show nom} & Interroge le serveur et résume les branches et les liens de suivi.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Où est stockée l'information ?} Dans le fichier \texttt{.git/config} du dépôt (chapitre~1, configuration locale). Après \codeinline{git remote add origin url}, on y trouve :
+
+\begin{lstlisting}[style=gitconfig]
+[remote "origin"]
+	url = /tmp/serveur/carnet.git
+	fetch = +refs/heads/*:refs/remotes/origin/*
+\end{lstlisting}
+
+La ligne \texttt{url} dit \emph{où} aller. La ligne \texttt{fetch} est un \emph{refspec} : elle dit \emph{quoi} copier et \emph{où le ranger}.
+Ici, « chaque branche du serveur (\texttt{refs/heads/*}) est copiée dans une branche de suivi locale (\texttt{refs/remotes/origin/*}) » (section~\ref{sec:suivi}) ; le \texttt{+} autorise la mise à jour même si elle n'est pas une avance rapide.
+
+\textbf{Ce que ces commandes ne font pas.} \codeinline{git remote add} \emph{ne contacte pas le serveur} : il n'envoie rien, ne télécharge rien et ne vérifie même pas l'URL. Une faute de frappe ne se révèle qu'au premier \texttt{fetch} ou \texttt{push} :
+
+\begin{lstlisting}[style=terminal]
+$ git remote add faux /tmp/serveur2/inexistant.git
+$ git fetch faux
+fatal: '/tmp/serveur2/inexistant.git' does not appear to be a git repository
+fatal: Could not read from remote repository.
+
+Please make sure you have the correct access rights
+and the repository exists.
+$ git remote rename faux sauvegarde
+$ git remote set-url sauvegarde /tmp/serveur2/sauvegarde.git
+$ git remote remove sauvegarde
+\end{lstlisting}
+
+De même, \codeinline{git remote remove} ne supprime \emph{que le lien} dans votre dépôt : le dépôt hébergé n'est pas touché.
+Un dépôt peut avoir plusieurs dépôts distants (par exemple \texttt{origin} et une copie de secours) ; au chapitre~7, un \emph{fork} en ajoutera un second, traditionnellement nommé \texttt{upstream}.
+
+%--------------------------------------------------------
+\subsection{Cloner un dépôt : git clone}\label{sec:clone}
+
+\begin{definition}[Clone]
+\defi{Cloner} un dépôt, c'est en créer une copie \emph{complète} (tous les commits, toutes les branches) dans un nouveau dossier, en enregistrant automatiquement le dépôt d'origine comme dépôt distant nommé \texttt{origin}.
+\end{definition}
+
+\textbf{Syntaxe.} \codeinline{git clone url [dossier]}. Sans \emph{dossier}, \Git\ crée un dossier portant le nom du dépôt (sans le suffixe \texttt{.git}).
+
+\textbf{Ce que fait Git, étape par étape.}
+\begin{enumerate}
+  \item Il crée le dossier cible (qui doit être absent ou vide) et y initialise un dépôt, comme \codeinline{git init}.
+  \item Il enregistre l'URL sous le nom \texttt{origin} (comme \codeinline{git remote add}).
+  \item Il télécharge \emph{tous} les objets du dépôt distant : l'historique complet.
+  \item Il crée une branche de suivi \texttt{origin/\emph{branche}} pour chaque branche du serveur.
+  \item Il crée une branche locale pour la \emph{branche par défaut} du serveur (ici \texttt{main}) et l'extrait dans le répertoire de travail.
+  \item Il relie cette branche locale à sa branche distante (la \emph{branche amont}, section~\ref{sec:suivi}).
+\end{enumerate}
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{6.0cm}p{8.4cm}@{}}
+\toprule
+\textbf{Option} & \textbf{Effet}\\
+\midrule
+\codeinline{--branch nom} (ou \codeinline{-b}) & Extrait cette branche plutôt que la branche par défaut.\\
+\codeinline{--single-branch} & Ne télécharge que l'historique d'une branche.\\
+\codeinline{--depth n} & Clone \emph{superficiel} : seulement les \emph{n} derniers commits (rapide, mais historique tronqué).\\
+\codeinline{--origin nom} (ou \codeinline{-o}) & Nomme le dépôt distant autrement que \texttt{origin}.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Un clone n'est donc pas une simple copie de fichiers : c'est un dépôt \emph{autonome}, qui peut travailler hors ligne et dont l'historique est complet (sauf avec \codeinline{--depth}).
+Un clone superficiel convient à l'intégration continue (chapitre~9), mais pas à l'enquête dans l'historique du chapitre~12.
+Ne confondez pas \textbf{clone} (une copie locale, reliée au dépôt d'origine) et \textbf{fork} (une copie \emph{côté \GitHub}, appartenant à un autre compte), que le chapitre~7 introduira.
+
+\textbf{Limites.} Cloner dans un dossier non vide échoue (\texttt{fatal\string: destination path 'x' already exists and is not an empty directory}). Ne clonez pas \emph{à l'intérieur} d'un autre dépôt \Git\ : vous obtiendriez des dépôts imbriqués, source de confusion.
+
+%--------------------------------------------------------
+\subsection{Les branches de suivi à distance}\label{sec:suivi}
+
+\begin{definition}[Branche de suivi à distance]
+Une \defi{branche de suivi à distance} (\emph{remote-tracking branch}) est une référence \emph{locale}, nommée \texttt{dépôt/branche} (par exemple \texttt{origin/main}), qui mémorise la \emph{dernière position connue} de la branche correspondante sur le dépôt distant.
+\end{definition}
+
+Trois objets distincts portent donc un nom proche, et il faut absolument les distinguer (figure~\ref{fig:distants-trois}).
+\begin{itemize}
+  \item \texttt{main} \emph{sur le serveur} : la branche réelle, que d'autres peuvent déplacer à tout moment ;
+  \item \texttt{origin/main} : \emph{votre copie locale de ce que vous savez du serveur}, à la date de votre dernier contact. Vous ne la déplacez jamais à la main : \Git\ la met à jour pendant \codeinline{git fetch}, \codeinline{git pull}, \codeinline{git push} et \codeinline{git clone} ;
+  \item \texttt{main} \emph{locale} : votre branche de travail, celle que vous faites avancer avec \codeinline{git commit}.
+\end{itemize}
+
+\figurelegende{fig_distants02}{Les trois niveaux d'une branche : le serveur, la branche de suivi \texttt{origin/main} (dans votre dépôt) et votre branche locale. \texttt{fetch} met à jour le suivi, \texttt{merge} (ou \texttt{rebase}) l'intègre à la branche locale, \texttt{push} publie.}{fig:distants-trois}
+
+Deux conséquences importantes.
+\begin{enumerate}
+  \item \codeinline{git status} \textbf{ne contacte pas le serveur}. Il compare \texttt{main} à la branche de suivi \texttt{origin/main}, c'est-à-dire à ce que vous savez \emph{depuis le dernier fetch}. Si un collègue vient de publier, \codeinline{git status} peut annoncer \og up to date \fg\ à tort (démonstration~2).
+  \item On ne peut pas valider « sur » \texttt{origin/main} : l'extraire donne une \emph{HEAD détachée} (chapitre~4). On travaille sur une branche locale, puis on publie.
+\end{enumerate}
+
+\textbf{La branche amont (upstream).} Une branche locale peut être \emph{reliée} à une branche distante, appelée sa \defi{branche amont}. Ce lien, enregistré dans \texttt{.git/config}, permet d'écrire \codeinline{git push} et \codeinline{git pull} sans arguments, et de calculer l'écart avec le serveur :
+
+\begin{lstlisting}[style=gitconfig]
+[branch "main"]
+	remote = origin
+	merge = refs/heads/main
+\end{lstlisting}
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{6.4cm}p{8.0cm}@{}}
+\toprule
+\textbf{Commande} & \textbf{Effet}\\
+\midrule
+\codeinline{git branch -vv} & Liste les branches locales avec leur branche amont et l'écart (\texttt{ahead}, \texttt{behind}).\\
+\codeinline{git branch -r} & Liste les branches de suivi à distance.\\
+\codeinline{git branch -a} & Liste branches locales et branches de suivi.\\
+\codeinline{git branch -u origin/main} & Relie la branche courante à \texttt{origin/main} (\codeinline{--set-upstream-to}).\\
+\codeinline{git push -u origin main} & Publie \emph{et} enregistre la branche amont (section~\ref{sec:push}).\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Dans \codeinline{git branch -vv}, \texttt{[origin/main\string: ahead 1, behind 2]} se lit : « j'ai un commit que le serveur (tel que je le connais) n'a pas, et il en a deux que je n'ai pas ».
+Les branches de suivi s'utilisent comme n'importe quelle référence, avec la notation du chapitre~4 : \codeinline{git log main..origin/main} liste les commits que le serveur possède et que \texttt{main} n'a pas encore.
+
+%--------------------------------------------------------
+\subsection{Publier : git push}\label{sec:push}
+
+\begin{definition}[Push]
+\defi{Pousser} (\emph{push}), c'est envoyer à un dépôt distant les commits que vous avez et qu'il n'a pas, puis lui demander de \emph{déplacer l'une de ses branches} vers votre dernier commit.
+\end{definition}
+
+\textbf{Syntaxe.}
+\begin{lstlisting}[style=terminal]
+git push [options] [dépôt [branche]]
+\end{lstlisting}
+Par exemple, \codeinline{git push origin main} publie la branche \texttt{main} sur \texttt{origin}.
+
+\textbf{Ce que fait Git, étape par étape.}
+\begin{enumerate}
+  \item Il détermine, en dialoguant avec le serveur, quels objets (commits, arbres, fichiers) manquent à celui-ci.
+  \item Il envoie ces objets dans un seul paquet compressé.
+  \item Il demande au serveur de placer sa branche \texttt{main} sur votre commit.
+  \item Le serveur \textbf{accepte seulement si c'est une avance rapide} : votre commit doit descendre du sommet actuel de la branche du serveur (chapitre~4). Sinon, il \emph{rejette} la demande.
+  \item En cas de succès, \Git\ met à jour votre branche de suivi \texttt{origin/main}.
+\end{enumerate}
+
+La règle de l'avance rapide protège le travail des autres : le serveur refuse qu'une publication \og efface \fg\ des commits qu'il possède. Un rejet n'est donc pas une panne,
+c'est une information : \emph{quelqu'un a publié avant vous}. Il existe deux formulations, selon que \Git\ a déjà connaissance ou non du nouveau commit du serveur :
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{3.6cm}p{10.8cm}@{}}
+\toprule
+\textbf{Message} & \textbf{Signification}\\
+\midrule
+\texttt{(fetch first)} & Le serveur contient des commits que vous n'avez \emph{même pas téléchargés}. Faites un \texttt{fetch}, puis intégrez.\\
+\texttt{(non-fast-forward)} & Vous connaissez les commits du serveur (ou vous avez réécrit un commit déjà publié), mais votre branche n'en descend pas. Intégrez, ou, si la réécriture est voulue, utilisez \codeinline{--force-with-lease}.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{6.1cm}p{8.3cm}@{}}
+\toprule
+\textbf{Option} & \textbf{Effet}\\
+\midrule
+\codeinline{-u} (\codeinline{--set-upstream}) & Enregistre la branche amont : les \texttt{push} et \texttt{pull} suivants se font sans arguments.\\
+\codeinline{--dry-run} (\codeinline{-n}) & Simule l'envoi, sans rien transmettre.\\
+\codeinline{--delete} & Supprime une branche \emph{sur le serveur}.\\
+\codeinline{--force-with-lease} & Écrase la branche du serveur \emph{seulement si} elle n'a pas bougé depuis votre dernier fetch.\\
+\codeinline{--force} (\codeinline{-f}) & Écrase la branche du serveur \emph{sans aucune vérification}. Dangereux.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Première publication d'une branche.} Une branche nouvellement créée n'a pas de branche amont : \codeinline{git push} sans arguments refuse alors de deviner.
+
+\begin{lstlisting}[style=terminal]
+$ git switch -c essai
+$ git push
+fatal: The current branch essai has no upstream branch.
+To push the current branch and set the remote as upstream, use
+
+    git push --set-upstream origin essai
+
+To have this happen automatically for branches without a tracking
+upstream, see 'push.autoSetupRemote' in 'git help config'.
+\end{lstlisting}
+
+On écrit donc une fois \codeinline{git push -u origin essai}. Depuis Git~2.37, le réglage \codeinline{git config --global push.autoSetupRemote true} fait ce travail automatiquement : c'est une commodité, à réserver aux flux où chaque branche locale porte le même nom que sa branche distante.
+Le comportement par défaut de \codeinline{git push} sans arguments (réglage \texttt{push.default}, valeur \texttt{simple} depuis Git~2.0) est de pousser la branche courante vers la branche \emph{de même nom} de sa branche amont.
+
+\textbf{Forcer ? Seulement avec un bail.} Après avoir réécrit un commit \emph{déjà publié sur votre propre branche} (chapitre~5), le serveur rejette la poussée (\texttt{non-fast-forward}). Il faut alors écraser la branche distante.
+\codeinline{git push --force} le fait sans condition : si un collègue a publié un commit entre-temps, il est \emph{effacé du serveur}. \codeinline{git push --force-with-lease} pose une condition : « écrase la branche distante \emph{à condition qu'elle soit encore là où je l'ai vue la dernière fois} (le \og bail \fg) ».
+Si quelqu'un d'autre a publié depuis, \Git\ refuse (\texttt{stale info}) et vous laisse voir le travail de l'autre (démonstration~5).
+La protection n'est cependant pas absolue : un outil (éditeur, application graphique) qui lance un \codeinline{git fetch} en arrière-plan met le bail à jour à votre insu. L'option complémentaire \codeinline{--force-if-includes} (Git~2.30) renforce la vérification.
+Sur une branche partagée par plusieurs personnes, la règle du chapitre~5 reste entière : on ne réécrit pas.
+
+\textbf{Supprimer une branche distante.} \codeinline{git push origin --delete nom} demande au serveur de supprimer sa branche \texttt{nom}. Cela ne supprime \emph{pas} votre branche locale (\codeinline{git branch -d nom}) et ne met pas à jour les copies des autres (section~\ref{sec:branches-distantes}).
+
+%--------------------------------------------------------
+\subsection{Récupérer : git fetch}\label{sec:fetch}
+
+\begin{definition}[Fetch]
+\defi{Récupérer} (\emph{fetch}), c'est télécharger les objets nouveaux d'un dépôt distant et mettre à jour les branches de suivi à distance. \codeinline{git fetch} ne modifie \textbf{ni vos branches locales, ni l'index, ni le répertoire de travail}.
+\end{definition}
+
+\textbf{Syntaxe.} \codeinline{git fetch [dépôt]}. Sans argument, \Git\ interroge le dépôt distant de la branche courante (en général \texttt{origin}).
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{5.6cm}p{8.8cm}@{}}
+\toprule
+\textbf{Option} & \textbf{Effet}\\
+\midrule
+\codeinline{--all} & Interroge tous les dépôts distants enregistrés.\\
+\codeinline{--prune} (\codeinline{-p}) & Supprime aussi les branches de suivi dont la branche d'origine a disparu du serveur.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Comme \texttt{fetch} ne touche à aucun de vos fichiers, c'est la commande la plus \emph{sûre} du chapitre : on peut la lancer à tout moment. Elle permet de \emph{regarder avant d'intégrer} :
+
+\begin{lstlisting}[style=terminal]
+$ git fetch
+From /tmp/serveur/carnet
+   46fae48..b4e8ebf  main       -> origin/main
+$ git log --oneline main..origin/main
+b4e8ebf Ajoute les notes du mardi
+$ git diff --stat main origin/main
+ notes.txt | 1 +
+ 1 file changed, 1 insertion(+)
+\end{lstlisting}
+
+La ligne de compte rendu se lit : \texttt{ancien..nouveau \ \ branche-du-serveur \ -> \ branche-de-suivi}. D'autres symboles apparaissent selon le cas : \texttt{* [new branch]} (branche nouvelle), \texttt{- [deleted]} (suppression, avec \codeinline{--prune}), \texttt{+ ... (forced update)} (le serveur a été réécrit).
+Les commits téléchargés ne sont pas perdus quand on n'intègre pas tout de suite : ils sont dans la base d'objets, atteignables par \texttt{origin/main}.
+(\Git\ note aussi ce qu'il vient de télécharger dans \texttt{.git/FETCH\_HEAD} ; c'est ce que mentionnent des lignes comme \texttt{main -> FETCH\_HEAD} quand on passe explicitement un dépôt et une branche à \codeinline{git pull}.)
+
+%--------------------------------------------------------
+\subsection{Synchroniser : git pull}\label{sec:pull}
+
+\begin{definition}[Pull]
+\codeinline{git pull} est un raccourci : \codeinline{git fetch}, \emph{suivi de l'intégration} de la branche amont dans la branche courante, par fusion (comportement historique) ou par rebase.
+\end{definition}
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{4.1cm}p{4.9cm}p{5.4cm}@{}}
+\toprule
+ & \codeinline{git fetch} & \codeinline{git pull}\\
+\midrule
+Télécharge les nouveautés & Oui & Oui (c'est son premier temps)\\
+Met à jour \texttt{origin/main} & Oui & Oui\\
+Modifie la branche locale & \textbf{Non} & \textbf{Oui} (fusion ou rebase)\\
+Modifie le répertoire de travail & \textbf{Non} & \textbf{Oui}\\
+Peut provoquer un conflit & Non & Oui\\
+Quand l'utiliser & Pour \emph{regarder} avant d'intégrer ; en sécurité à tout moment. & Pour \emph{mettre à jour} sa branche, répertoire propre. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Trois situations se présentent après le \texttt{fetch}.
+\begin{enumerate}
+  \item \textbf{Vous êtes à jour} : \texttt{Already up to date.}
+  \item \textbf{Vous êtes en retard} (\texttt{behind}) : le serveur a avancé, vous n'avez rien de neuf. L'intégration est une \emph{avance rapide}, sans risque.
+  \item \textbf{Les historiques ont divergé} : vous avez des commits que le serveur n'a pas \emph{et} il en a que vous n'avez pas (figure~\ref{fig:distants-divergence}). Une avance rapide est impossible, il faut \emph{choisir comment réunir} les deux lignes.
+\end{enumerate}
+
+\figurelegende{fig_distants03}{Divergence entre \texttt{main} (commit A) et \texttt{origin/main} (commit R), puis les deux manières de la résoudre : fusion (commit de fusion M à deux parents) ou rebase (A est rejoué en A', avec une nouvelle empreinte).}{fig:distants-divergence}
+
+Dans les versions récentes de \Git\ (dont la version~2.43 utilisée ici), \codeinline{git pull} n'ose plus choisir à votre place en cas de divergence : il s'arrête avec un message qui propose trois réglages (démonstration~3) :
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{5.3cm}p{9.1cm}@{}}
+\toprule
+\textbf{Option ou réglage} & \textbf{Comportement}\\
+\midrule
+\codeinline{--no-rebase} (\codeinline{pull.rebase false}) & Fusionne : crée un commit de fusion à deux parents.\\
+\codeinline{--rebase} (\codeinline{pull.rebase true}) & Rejoue vos commits locaux \emph{au-dessus} de ceux du serveur : historique linéaire.\\
+\codeinline{--ff-only} (\codeinline{pull.ff only}) & N'accepte que l'avance rapide ; en cas de divergence, \emph{échoue} sans rien modifier.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Lequel choisir ?} Le rebase n'est pas dangereux ici, \emph{à une condition} : les commits qu'il rejoue sont \emph{vos commits locaux, pas encore publiés}. C'est exactement la règle d'or du chapitre~5 (ne réécrire que ce qui n'est pas partagé) :
+\codeinline{git pull --rebase} ne réécrit que ce que le serveur n'a pas encore vu. La fusion conserve en revanche la trace de la divergence, ce que certaines équipes préfèrent.
+Une habitude prudente, qui relève de la \emph{convention professionnelle} et non d'une règle officielle, consiste à régler \codeinline{pull.ff only} : \codeinline{git pull} ne fait alors que les avances rapides et \emph{vous oblige} à choisir explicitement (fusion ou rebase) dès qu'il y a divergence.
+Les conflits éventuels se résolvent exactement comme aux chapitres~4 et~5.
+
+\textbf{Précaution.} Lancez \codeinline{git pull} avec un répertoire de travail propre (\codeinline{git status}) : intégrer des nouveautés sur des modifications non validées complique inutilement un conflit.
+
+%--------------------------------------------------------
+\subsection{Gérer les branches distantes}\label{sec:branches-distantes}
+
+\textbf{Publier une branche.} \codeinline{git push -u origin nom} crée la branche sur le serveur et enregistre le lien de suivi.
+
+\textbf{Récupérer la branche d'un collègue.} Après un \codeinline{git fetch}, sa branche apparaît sous la forme \texttt{origin/nom} (\codeinline{git branch -r}). Pour travailler dessus, \codeinline{git switch nom} suffit :
+si aucune branche locale ne porte ce nom et qu'une seule branche de suivi correspond, \Git\ crée la branche locale \emph{et la relie} à \texttt{origin/nom}. La forme explicite équivalente est \codeinline{git switch -c nom --track origin/nom}.
+
+\textbf{Supprimer une branche terminée.} Il faut deux commandes, car les deux branches sont indépendantes. Sur le serveur : \codeinline{git push origin --delete nom}. En local : \codeinline{git branch -d nom}.
+Les \emph{autres} copies du dépôt continuent de lister \texttt{origin/nom} jusqu'à leur prochain \codeinline{git fetch --prune}. Leur branche locale reliée affiche alors \texttt{[origin/nom\string: gone]} dans \codeinline{git branch -vv} (démonstration~4).
+Le réglage suivant rend ce nettoyage automatique à chaque \texttt{fetch} :
+
+\begin{lstlisting}[style=terminal]
+git config --global fetch.prune true
+\end{lstlisting}
+
+%--------------------------------------------------------
+\subsection{S'authentifier auprès de GitHub}\label{sec:auth}
+
+Trois notions voisines se confondent souvent : il faut les séparer.
+\begin{itemize}
+  \item L'\textbf{identité \Git} (\texttt{user.name}, \texttt{user.email}, chapitre~1) est une simple étiquette écrite dans chaque commit. \Git\ ne la \emph{vérifie jamais} : n'importe qui peut déclarer n'importe quel nom.
+  \item L'\textbf{authentification} consiste à \emph{prouver à \GitHub\ que l'on est bien le titulaire d'un compte} (par un jeton ou une clé).
+  \item L'\textbf{autorisation} détermine ce que ce compte a le \emph{droit} de faire sur un dépôt (lire, écrire, administrer). Elle se règle côté \GitHub\ (chapitres~7 et~11).
+\end{itemize}
+
+Sans authentification, on peut \emph{cloner} un dépôt public, mais pas y publier. Pour atteindre un dépôt \GitHub, deux mécanismes sont disponibles : \textbf{HTTPS} et \textbf{SSH}.
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{3.0cm}p{5.6cm}p{5.8cm}@{}}
+\toprule
+\textbf{Critère} & \textbf{HTTPS} & \textbf{SSH}\\
+\midrule
+Forme de l'URL & \texttt{https\string://github.com/\dots} & \texttt{git@github.com\string:\dots}\\
+Secret utilisé & Un \emph{jeton d'accès personnel} (à la place du mot de passe). & Une \emph{paire de clés} : la clé privée reste chez vous.\\
+Mise en place & Créer un jeton, configurer un assistant d'identifiants. & Générer une clé, enregistrer la clé \emph{publique} sur le compte.\\
+Réseau & Passe en général à travers les pare-feu et les mandataires stricts. & Peut être bloqué par certains réseaux.\\
+Si le secret fuit & Révoquer le jeton. & Supprimer la clé publique du compte.\\
+Saisies au quotidien & Aucune une fois l'assistant configuré. & Aucune une fois la clé chargée dans l'agent.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Aucun n'est « le bon » : l'usage courant (une \emph{convention}, non une règle) est SSH sur son ordinateur personnel, HTTPS dans les environnements très restreints ou les scripts. Ce livre pratique les deux (TP~1 et TP~2).
+
+%--------------------------------------------------------
+\subsection{HTTPS : les jetons d'accès personnels}\label{sec:https}
+
+\textbf{Le mot de passe ne suffit plus.} \GitHub\ n'accepte \emph{plus} le mot de passe du compte pour les opérations \Git\ en HTTPS (l'authentification par mot de passe pour \Git\ a été supprimée au profit de méthodes plus sûres).
+Quand \Git\ demande \texttt{Password}, il faut fournir un \textbf{jeton d'accès personnel} (\emph{personal access token}, PAT) ; le nom d'utilisateur reste votre identifiant \GitHub.
+
+\begin{definition}[Jeton d'accès personnel]
+Un \defi{jeton d'accès personnel} est une chaîne secrète, générée aléatoirement, qui remplace le mot de passe pour s'authentifier auprès de \GitHub\ en ligne de commande ou par l'API. Il agit \emph{au nom de son propriétaire}, mais avec des droits \emph{limités} par ses permissions, et une \emph{date d'expiration}.
+\end{definition}
+
+\GitHub\ propose deux familles de jetons.
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{2.9cm}p{5.8cm}p{5.7cm}@{}}
+\toprule
+ & \textbf{À granularité fine} (\emph{fine-grained}) & \textbf{Classique} (\emph{classic})\\
+\midrule
+Portée & Un ou plusieurs dépôts précis. & Tous les dépôts auxquels vous avez accès, selon les « scopes » choisis.\\
+Permissions & Détaillées, par dépôt (par exemple \texttt{Contents} en lecture seule ou en écriture). & Larges, par grandes catégories.\\
+Recommandation de \GitHub & \textbf{À préférer} quand c'est possible. & À éviter si un jeton à granularité fine suffit.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Les jetons à granularité fine ne couvrent pas encore tous les cas d'usage (certaines API, plusieurs organisations à la fois) ; la documentation de \GitHub\ liste ces limites. Dans tous les cas, les règles sont les mêmes.
+\begin{itemize}
+  \item \textbf{Permissions minimales} : un seul dépôt, et pour publier, la permission de dépôt \texttt{Contents} en \emph{lecture et écriture}. Rien de plus.
+  \item \textbf{Une expiration} : \GitHub\ recommande d'en fixer une. Il supprime d'ailleurs automatiquement les jetons inutilisés depuis un an.
+  \item \textbf{Le jeton n'est affiché qu'une fois}, à sa création : copiez-le immédiatement dans votre gestionnaire d'identifiants ; en cas de perte, générez-en un nouveau.
+  \item \textbf{Traitez-le comme un mot de passe} : il ne figure ni dans un fichier du dépôt, ni dans une capture d'écran, ni dans un message.
+\end{itemize}
+
+Pour le créer : \emph{Settings} $\to$ \emph{Developer settings} $\to$ \emph{Personal access tokens} $\to$ \emph{Fine-grained tokens} $\to$ \emph{Generate new token} (l'interface de \GitHub\ évolue : en cas de différence, suivez la page officielle citée en bibliographie).
+
+\textbf{Où \Git\ range-t-il le jeton ? Les assistants d'identifiants.} \Git\ ne stocke pas lui-même vos identifiants : il confie cette tâche à un \defi{assistant d'identifiants} (\emph{credential helper}), choisi par le réglage \texttt{credential.helper}.
+Sans assistant, \Git\ redemande le jeton à \emph{chaque} opération.
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{4.1cm}p{10.3cm}@{}}
+\toprule
+\textbf{Assistant} & \textbf{Comportement}\\
+\midrule
+\texttt{cache} & Garde le jeton \emph{en mémoire} (900~s par défaut, réglable avec \codeinline{--timeout}). Rien n'est écrit sur le disque, mais la documentation de \Git\ le juge inadapté au stockage durable d'un jeton.\\
+\texttt{store} & Écrit le jeton \textbf{en clair} dans \texttt{\home/.git-credentials}. À éviter (démonstration~6).\\
+Git Credential Manager & Stocke le jeton dans le coffre sécurisé du système. Recommandé par \GitHub, comme l'interface en ligne de commande de \GitHub\ (\codeinline{gh auth login}).\\
+\texttt{osxkeychain} & Utilise le trousseau de macOS.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Une règle absolue : jamais de jeton dans l'URL.} Il est techniquement possible d'écrire \verb|https://alice-martin:JETON@github.com/...| dans \codeinline{git remote add} : le jeton est alors enregistré en clair dans \texttt{.git/config}, affiché par \codeinline{git remote -v}, copié dans l'historique du terminal et dans les journaux.
+C'est l'une des fuites les plus fréquentes.
+
+%--------------------------------------------------------
+\subsection{SSH : l'authentification par clés}\label{sec:ssh}
+
+\begin{definition}[Paire de clés SSH]
+Une \defi{paire de clés SSH} est formée de deux fichiers mathématiquement liés : une \textbf{clé privée}, secrète, qui ne quitte jamais votre ordinateur, et une \textbf{clé publique}, que l'on peut communiquer sans risque.
+Ce qui a été signé avec la clé privée peut être vérifié avec la clé publique, mais la clé publique ne permet pas de reconstituer la clé privée.
+\end{definition}
+
+Le principe (figure~\ref{fig:distants-ssh}) : vous enregistrez \emph{une fois} votre clé publique sur votre compte \GitHub. À chaque connexion, \GitHub\ demande une preuve ; votre ordinateur la fournit en \emph{signant} avec la clé privée ; \GitHub\ vérifie la signature avec la clé publique enregistrée.
+Aucun secret ne circule sur le réseau.
+
+\figurelegende{fig_distants04}{Authentification par clé SSH : la clé publique est enregistrée sur le compte ; la clé privée signe la preuve demandée par \GitHub\ et reste sur l'ordinateur.}{fig:distants-ssh}
+
+\textbf{Étape 1 : générer la paire.} \codeinline{ssh-keygen -t ed25519 -C "alice.martin@example.com"}.
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{5.2cm}p{9.2cm}@{}}
+\toprule
+\textbf{Option} & \textbf{Effet}\\
+\midrule
+\codeinline{-t ed25519} & Choisit l'algorithme Ed25519, recommandé par \GitHub. Sur un système ancien qui ne le gère pas : \codeinline{-t rsa -b 4096}.\\
+\codeinline{-C "texte"} & Ajoute un commentaire à la clé publique (une étiquette : l'adresse de courriel est l'usage). Ce n'est pas un secret.\\
+\codeinline{-f chemin} & Choisit le fichier de la clé (par défaut \texttt{\home/.ssh/id\_ed25519}).\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+La commande demande une \textbf{phrase secrète} (\emph{passphrase}) qui chiffre la clé privée \emph{sur le disque}. Sans elle, quiconque copie le fichier de clé privée peut se faire passer pour vous. Choisissez une phrase longue.
+Deux fichiers sont créés : \texttt{id\_ed25519} (privé) et \texttt{id\_ed25519.pub} (public).
+
+\textbf{Étape 2 : charger la clé dans l'agent.} L'\defi{agent SSH} (\texttt{ssh-agent}) est un programme qui garde la clé déchiffrée en mémoire pour la session : vous saisissez la phrase secrète une fois, pas à chaque \texttt{push}.
+On le lance avec \codeinline{eval "$(ssh-agent -s)"} (si votre session ne l'a pas déjà fait) et l'on y ajoute la clé avec \codeinline{ssh-add ~/.ssh/id_ed25519}. \codeinline{ssh-add -l} liste les clés chargées.
+
+\textbf{Étape 3 : enregistrer la clé publique sur GitHub.} \codeinline{cat ~/.ssh/id_ed25519.pub} affiche une seule ligne, de la forme \texttt{ssh-ed25519 AAAA\dots\ commentaire}. Copiez-la \emph{entièrement}, puis :
+\emph{Settings} $\to$ \emph{SSH and GPG keys} $\to$ \emph{New SSH key}, donnez un titre explicite (\og Portable Kolwezi \fg), choisissez le type de clé (authentification) et collez la ligne.
+\textbf{Ne collez jamais la clé privée} (le fichier sans extension, qui commence par \texttt{-----BEGIN OPENSSH PRIVATE KEY-----}).
+
+\textbf{Étape 4 : tester.} \codeinline{ssh -T git@github.com}. Au \emph{premier} contact, \texttt{ssh} affiche l'empreinte de la clé du serveur et demande confirmation :
+
+\begin{lstlisting}[style=terminal]
+The authenticity of host 'github.com (<adresse IP>)' can't be established.
+ED25519 key fingerprint is SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU.
+Are you sure you want to continue connecting (yes/no/[fingerprint])? yes
+Hi alice-martin! You've successfully authenticated, but GitHub does not provide shell access.
+\end{lstlisting}
+
+(L'adresse IP affichée et la forme exacte de la question varient selon la version d'OpenSSH.) \textbf{Vérifiez l'empreinte} affichée en la comparant à celle que publie \GitHub\ dans sa documentation (page citée en bibliographie), qui est la seule référence fiable : c'est ce qui vous garantit que vous parlez au vrai serveur et non à un intercepteur.
+En répondant \texttt{yes}, vous enregistrez le serveur dans \texttt{\home/.ssh/known\_hosts} ; si son empreinte change un jour, \texttt{ssh} vous avertira et refusera de continuer, ce qu'il faut prendre au sérieux. Le message \og Hi alice-martin! \dots\fg{} est le \emph{succès} : \GitHub\ ne fournit volontairement pas de terminal, et la commande se termine avec le code~1, ce qui est normal.
+
+\textbf{Permissions.} Le dossier \texttt{\home/.ssh} doit être accessible à vous seul (\codeinline{chmod 700 ~/.ssh}) et la clé privée en lecture-écriture pour vous seul (\codeinline{chmod 600 ~/.ssh/id_ed25519}).
+Sinon \texttt{ssh} refuse d'utiliser la clé (\texttt{Permissions 0644 for \dots\ are too open}).
+
+\textbf{Utiliser la clé avec un dépôt existant.} Il suffit de remplacer l'URL du dépôt distant : \codeinline{git remote set-url origin git@github.com:alice-martin/taskflow.git}. L'historique, les branches et les liens de suivi sont inchangés.
+Un fichier \texttt{\home/.ssh/config} facultatif (fichier \texttt{codes/ssh-config-github.txt}) permet de nommer la clé à utiliser pour \texttt{github.com} ; il devient utile dès que l'on possède plusieurs clés.
+
+\textbf{Bonnes habitudes.} Une clé \emph{par ordinateur}, avec un titre qui l'identifie : si l'un d'eux est perdu, on supprime \emph{sa} clé publique du compte sans toucher aux autres.
+\GitHub\ propose aussi des \emph{clés de déploiement}, rattachées à un seul dépôt, pour les serveurs qui doivent y accéder (chapitre~10).
+
+%--------------------------------------------------------
+\subsection{Gérer ses identifiants en sécurité}\label{sec:securite}
+
+\begin{important}
+\begin{itemize}
+  \item \textbf{Jamais de secret dans un dépôt} : ni jeton, ni mot de passe, ni clé privée, ni fichier \texttt{.env}. Rappel du chapitre~2 : un fichier validé reste dans l'historique, même supprimé ensuite ; \texttt{.gitignore} n'agit que sur les fichiers non encore suivis.
+  \item \textbf{Moindre privilège} : un jeton par usage, limité à un dépôt, avec une date d'expiration.
+  \item \textbf{Secret exposé, secret périmé} : si un jeton ou une clé a pu fuir, \textbf{révoquez-le immédiatement} (supprimez le jeton, supprimez la clé publique du compte). Réécrire l'historique n'efface pas les copies déjà publiées (chapitre~5).
+  \item \textbf{Phrase secrète sur toute clé privée}, et permissions strictes sur \texttt{\home/.ssh}.
+  \item \textbf{Ordinateur partagé} : évitez d'y enregistrer vos identifiants ; sinon, utilisez le cache en mémoire et fermez la session.
+  \item \textbf{Activez l'authentification à deux facteurs} sur votre compte \GitHub.
+\end{itemize}
+\end{important}
+
+\textbf{Ne pas publier son adresse de courriel personnelle.} Chaque commit porte l'adresse de \texttt{user.email} (chapitre~1), et un dépôt public la rend lisible par tous. \GitHub\ fournit une adresse de substitution, de la forme \texttt{ID+IDENTIFIANT@users.noreply.github.com} (pour les comptes créés après le 18 juillet 2017).
+Dans \emph{Settings} $\to$ \emph{Emails}, cochez \emph{Keep my email addresses private} et, pour les envois en ligne de commande, \emph{Block command line pushes that expose my email}, puis réglez \codeinline{git config --global user.email} avec cette adresse.
+Les commits \emph{déjà créés} gardent l'ancienne adresse.
+
+\textbf{Signer ses commits (pour aller plus loin).} L'identité d'un commit étant déclarative, \GitHub\ permet de \emph{prouver} qu'un commit vient bien de vous : le commit est signé, et \GitHub\ affiche un badge \emph{Verified}.
+Depuis Git~2.34, la signature peut utiliser une clé SSH :
+
+\begin{lstlisting}[style=terminal]
+git config --global gpg.format ssh
+git config --global user.signingkey ~/.ssh/id_ed25519.pub
+git config --global commit.gpgsign true
+\end{lstlisting}
+
+Il faut en plus enregistrer la clé comme clé de \emph{signature} sur le compte (une clé utilisée pour l'authentification \emph{et} la signature est à enregistrer deux fois). Un rebase crée de nouveaux commits (chapitre~5) : ils ne sont signés que si la signature automatique (\texttt{commit.gpgsign}) est activée.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Démonstrations}
+
+Les démonstrations~1 à~5 utilisent un « serveur » \emph{local} : un dépôt nu créé dans \texttt{/tmp} avec \codeinline{git init --bare}. On peut ainsi rejouer chaque commande sans compte \GitHub\ ni réseau ; seules l'URL et l'authentification changent avec \GitHub.
+Une seconde copie du dépôt, dans un autre dossier, joue le rôle d'un collègue. Les sorties sont celles d'une exécution réelle avec \Git~2.43 ; les lignes de progression (\texttt{Enumerating objects}\dots) que \Git\ affiche dans un terminal interactif sont omises quand elles n'apportent rien,
+et les lignes vides des messages \texttt{hint\string:} sont supprimées. La démonstration~6 traite les identifiants.
+
+%--------------------------------------------------------
+\subsection{Démonstration 1 : relier un dépôt à un dépôt distant et publier}
+
+\textbf{Contexte.} Alice a un dépôt local d'un seul commit. Nous créons le « serveur », l'enregistrons comme \texttt{origin} et publions.
+
+\textbf{État avant.} Aucun dépôt distant : \codeinline{git remote -v} n'affiche rien.
+
+\begin{lstlisting}[style=terminal]
+$ git init --bare /tmp/serveur/carnet.git
+Initialized empty Git repository in /tmp/serveur/carnet.git/
+$ git init alice-carnet
+Initialized empty Git repository in /tmp/demo/alice-carnet/.git/
+$ cd alice-carnet
+$ echo "Lundi : réviser Git" > notes.txt
+$ git add notes.txt
+$ git commit -m "Ajoute les notes du lundi"
+[main (root-commit) 46fae48] Ajoute les notes du lundi
+ 1 file changed, 1 insertion(+)
+ create mode 100644 notes.txt
+$ git remote -v
+$ git remote add origin /tmp/serveur/carnet.git
+$ git remote -v
+origin	/tmp/serveur/carnet.git (fetch)
+origin	/tmp/serveur/carnet.git (push)
+$ git branch -vv
+* main 46fae48 Ajoute les notes du lundi
+$ git push -u origin main
+Enumerating objects: 3, done.
+Counting objects: 100% (3/3), done.
+Writing objects: 100% (3/3), 246 bytes | 123.00 KiB/s, done.
+Total 3 (delta 0), reused 0 (delta 0), pack-reused 0
+To /tmp/serveur/carnet.git
+ * [new branch]      main -> main
+branch 'main' set up to track 'origin/main'.
+\end{lstlisting}
+
+\textbf{Interprétation.} \codeinline{git remote add} n'a rien affiché ni contacté (section~\ref{sec:remote}). Le \texttt{push} a envoyé les trois objets (un commit, un arbre, un fichier), créé la branche \texttt{main} sur le serveur (\texttt{* [new branch]}) et enregistré la branche amont grâce à l'option \codeinline{-u}.
+Avant le \texttt{push}, \codeinline{git branch -vv} n'indiquait aucune branche amont ; après, nous la lisons dans la configuration :
+
+\begin{lstlisting}[style=terminal]
+$ git branch -vv
+* main 46fae48 [origin/main] Ajoute les notes du lundi
+$ git status
+On branch main
+Your branch is up to date with 'origin/main'.
+
+nothing to commit, working tree clean
+$ cat .git/config
+[core]
+	repositoryformatversion = 0
+	filemode = true
+	bare = false
+	logallrefupdates = true
+[remote "origin"]
+	url = /tmp/serveur/carnet.git
+	fetch = +refs/heads/*:refs/remotes/origin/*
+[branch "main"]
+	remote = origin
+	merge = refs/heads/main
+$ git rev-parse main origin/main
+46fae4825146232ae71ea422e0a4c0fd067b6741
+46fae4825146232ae71ea422e0a4c0fd067b6741
+$ git ls-remote origin
+46fae4825146232ae71ea422e0a4c0fd067b6741	HEAD
+46fae4825146232ae71ea422e0a4c0fd067b6741	refs/heads/main
+$ git remote show origin
+* remote origin
+  Fetch URL: /tmp/serveur/carnet.git
+  Push  URL: /tmp/serveur/carnet.git
+  HEAD branch: main
+  Remote branch:
+    main tracked
+  Local branch configured for 'git pull':
+    main merges with remote main
+  Local ref configured for 'git push':
+    main pushes to main (up to date)
+\end{lstlisting}
+
+\textbf{Vérification.} \texttt{[origin/main]} indique le lien de suivi ; les sections \texttt{[remote "origin"]} et \texttt{[branch "main"]} de \texttt{.git/config} sont apparues ; \codeinline{git rev-parse} donne la \emph{même} empreinte pour \texttt{main} et \texttt{origin/main} (la branche de suivi a été mise à jour par le \texttt{push}) ;
+\codeinline{git ls-remote origin} (qui interroge le serveur, sans rien télécharger) montre que le serveur est bien sur ce commit.
+
+%--------------------------------------------------------
+\subsection{Démonstration 2 : cloner, et voir ce que \texttt{fetch} change}
+
+\textbf{Contexte.} « Bob » clone le dépôt, publie un commit ; Alice, qui n'a rien fait, constate que \codeinline{git status} ne voit rien venir, puis récupère.
+
+\begin{lstlisting}[style=terminal]
+$ cd /tmp/demo
+$ git clone /tmp/serveur/carnet.git bob-carnet
+Cloning into 'bob-carnet'...
+done.
+$ cd bob-carnet
+$ git config user.name "Bob Durand"
+$ git config user.email "bob.durand@example.com"
+$ git log --oneline --decorate
+46fae48 (HEAD -> main, origin/main, origin/HEAD) Ajoute les notes du lundi
+$ echo "Mardi : relire le chapitre 6" >> notes.txt
+$ git commit -am "Ajoute les notes du mardi"
+[main b4e8ebf] Ajoute les notes du mardi
+ 1 file changed, 1 insertion(+)
+$ git push
+To /tmp/serveur/carnet.git
+   46fae48..b4e8ebf  main -> main
+\end{lstlisting}
+
+Le clone a créé la branche locale \texttt{main} et la branche de suivi \texttt{origin/main} (au même commit), et la branche \texttt{origin/HEAD} indique la branche par défaut du serveur. Côté Alice, \emph{avant} tout \texttt{fetch} :
+
+\begin{lstlisting}[style=terminal]
+$ cd ../alice-carnet
+$ git status
+On branch main
+Your branch is up to date with 'origin/main'.
+
+nothing to commit, working tree clean
+$ git fetch
+From /tmp/serveur/carnet
+   46fae48..b4e8ebf  main       -> origin/main
+$ git status
+On branch main
+Your branch is behind 'origin/main' by 1 commit, and can be fast-forwarded.
+  (use "git pull" to update your local branch)
+
+nothing to commit, working tree clean
+$ git branch -vv
+* main 46fae48 [origin/main: behind 1] Ajoute les notes du lundi
+$ git log --oneline main..origin/main
+b4e8ebf Ajoute les notes du mardi
+$ git diff --stat main origin/main
+ notes.txt | 1 +
+ 1 file changed, 1 insertion(+)
+$ git pull --ff-only
+Updating 46fae48..b4e8ebf
+Fast-forward
+ notes.txt | 1 +
+ 1 file changed, 1 insertion(+)
+$ git log --oneline --decorate
+b4e8ebf (HEAD -> main, origin/main) Ajoute les notes du mardi
+46fae48 Ajoute les notes du lundi
+\end{lstlisting}
+
+\textbf{Interprétation.} Le premier \codeinline{git status} affirme à tort que tout est à jour : il compare avec une copie \emph{périmée} de \texttt{origin/main} (section~\ref{sec:suivi}). Après \codeinline{git fetch}, \texttt{origin/main} a avancé, mais \texttt{main} et le répertoire de travail n'ont pas bougé :
+\Git\ le dit (\texttt{behind 1}). On a pu \emph{regarder} (\codeinline{git log main..origin/main}, \codeinline{git diff}) avant d'intégrer. Le \codeinline{git pull --ff-only} final n'avait plus rien à télécharger : il n'a fait que l'avance rapide.
+
+\textbf{Vérification.} \texttt{main} et \texttt{origin/main} sont sur \texttt{b4e8ebf} ; \codeinline{git status} ne signale plus d'écart.
+
+%--------------------------------------------------------
+\subsection{Démonstration 3 : un push rejeté, une divergence, et deux façons de la résoudre}
+
+\textbf{Contexte.} Bob publie une liste d'idées. Alice, sans avoir récupéré ce commit, valide ses notes du mercredi et tente de publier.
+
+\begin{lstlisting}[style=terminal]
+$ git commit -am "Ajoute les notes du mercredi"
+[main 2b23eb7] Ajoute les notes du mercredi
+ 1 file changed, 1 insertion(+)
+$ git push
+To /tmp/serveur/carnet.git
+ ! [rejected]        main -> main (fetch first)
+error: failed to push some refs to '/tmp/serveur/carnet.git'
+hint: Updates were rejected because the remote contains work that you do not
+hint: have locally. This is usually caused by another repository pushing to
+hint: the same ref. If you want to integrate the remote changes, use
+hint: 'git pull' before pushing again.
+hint: See the 'Note about fast-forwards' in 'git push --help' for details.
+\end{lstlisting}
+
+Le serveur refuse : il possède un commit (celui de Bob, \texttt{6b4c568}) qu'Alice n'a pas. Elle essaie \codeinline{git pull} sans réglage :
+
+\begin{lstlisting}[style=terminal]
+$ git pull
+From /tmp/serveur/carnet
+   b4e8ebf..6b4c568  main       -> origin/main
+hint: You have divergent branches and need to specify how to reconcile them.
+hint: You can do so by running one of the following commands sometime before
+hint: your next pull:
+hint:   git config pull.rebase false  # merge
+hint:   git config pull.rebase true   # rebase
+hint:   git config pull.ff only       # fast-forward only
+hint: You can replace "git config" with "git config --global" to set a default
+hint: preference for all repositories. You can also pass --rebase, --no-rebase,
+hint: or --ff-only on the command line to override the configured default per
+hint: invocation.
+fatal: Need to specify how to reconcile divergent branches.
+$ git status
+On branch main
+Your branch and 'origin/main' have diverged,
+and have 1 and 1 different commits each, respectively.
+  (use "git pull" if you want to integrate the remote branch with yours)
+
+nothing to commit, working tree clean
+$ git log --oneline --graph --all --decorate
+* 2b23eb7 (HEAD -> main) Ajoute les notes du mercredi
+| * 6b4c568 (origin/main) Ajoute une liste d'idées
+|/  
+* b4e8ebf Ajoute les notes du mardi
+* 46fae48 Ajoute les notes du lundi
+\end{lstlisting}
+
+Le \texttt{fetch} intégré au \texttt{pull} a bien eu lieu (la branche de suivi a avancé) ; seule l'intégration a été refusée, sans que rien ne soit modifié. Le graphe correspond à la partie~1 de la figure~\ref{fig:distants-divergence}.
+\textbf{Variante 1 : la fusion.}
+
+\begin{lstlisting}[style=terminal]
+$ git pull --no-rebase
+Merge made by the 'ort' strategy.
+ idees.txt | 1 +
+ 1 file changed, 1 insertion(+)
+ create mode 100644 idees.txt
+$ git log --oneline --graph --all --decorate
+*   1dc4eaf (HEAD -> main) Merge branch 'main' of /tmp/serveur/carnet
+|\  
+| * 6b4c568 (origin/main) Ajoute une liste d'idées
+* | 2b23eb7 Ajoute les notes du mercredi
+|/  
+* b4e8ebf Ajoute les notes du mardi
+* 46fae48 Ajoute les notes du lundi
+\end{lstlisting}
+
+\textbf{Variante 2 : le rebase.} Nous annulons la fusion avec \verb|ORIG_HEAD| (chapitre~5), puis recommençons autrement :
+
+\begin{lstlisting}[style=terminal]
+$ git reset --hard ORIG_HEAD
+HEAD is now at 2b23eb7 Ajoute les notes du mercredi
+$ git pull --rebase
+Successfully rebased and updated refs/heads/main.
+$ git log --oneline --graph --all --decorate
+* 6c5ae13 (HEAD -> main) Ajoute les notes du mercredi
+* 6b4c568 (origin/main) Ajoute une liste d'idées
+* b4e8ebf Ajoute les notes du mardi
+* 46fae48 Ajoute les notes du lundi
+$ git push
+To /tmp/serveur/carnet.git
+   6b4c568..6c5ae13  main -> main
+\end{lstlisting}
+
+\textbf{Interprétation.} Dans les deux cas, le travail de Bob et celui d'Alice sont réunis. Avec la fusion, le graphe garde la trace de la divergence (commit de fusion \texttt{1dc4eaf} à deux parents) ; avec le rebase, le commit d'Alice a été \emph{rejoué} sur celui de Bob :
+son empreinte a changé (\texttt{2b23eb7} devient \texttt{6c5ae13}) et l'historique est linéaire. Le rebase était sans danger parce que le commit \texttt{2b23eb7} n'avait \emph{jamais été publié}. Le \texttt{push} final est alors une simple avance rapide : \texttt{6b4c568..6c5ae13}.
+
+\textbf{Vérification.} Après le \texttt{push}, \codeinline{git status} indique \texttt{up to date} et \texttt{origin/main} est sur \texttt{6c5ae13}.
+
+%--------------------------------------------------------
+\subsection{Démonstration 4 : publier, partager et supprimer une branche distante}
+
+\textbf{Contexte.} Alice publie la branche \texttt{rubrique-recettes} ; Bob la récupère ; Alice la fusionne puis la supprime du serveur ; Bob nettoie sa copie.
+
+\begin{lstlisting}[style=terminal]
+$ git switch -c rubrique-recettes
+Switched to a new branch 'rubrique-recettes'
+$ echo "Gratin de bananes plantains" > recettes.txt
+$ git add recettes.txt
+$ git commit -m "Ajoute la rubrique recettes"
+[rubrique-recettes c0d3d54] Ajoute la rubrique recettes
+ 1 file changed, 1 insertion(+)
+ create mode 100644 recettes.txt
+$ git push -u origin rubrique-recettes
+To /tmp/serveur/carnet.git
+ * [new branch]      rubrique-recettes -> rubrique-recettes
+branch 'rubrique-recettes' set up to track 'origin/rubrique-recettes'.
+\end{lstlisting}
+
+Côté Bob :
+
+\begin{lstlisting}[style=terminal]
+$ git fetch
+From /tmp/serveur/carnet
+   6b4c568..6c5ae13  main              -> origin/main
+ * [new branch]      rubrique-recettes -> origin/rubrique-recettes
+$ git branch -r
+  origin/HEAD -> origin/main
+  origin/main
+  origin/rubrique-recettes
+$ git switch rubrique-recettes
+Switched to a new branch 'rubrique-recettes'
+branch 'rubrique-recettes' set up to track 'origin/rubrique-recettes'.
+$ git branch -vv
+  main              6b4c568 [origin/main: behind 1] Ajoute une liste d'idées
+* rubrique-recettes c0d3d54 [origin/rubrique-recettes] Ajoute la rubrique recettes
+\end{lstlisting}
+
+Côté Alice : fusion (avance rapide), publication, puis suppression de la branche sur le serveur et en local :
+
+\begin{lstlisting}[style=terminal]
+$ git switch main
+$ git merge rubrique-recettes
+Updating 6c5ae13..c0d3d54
+Fast-forward
+ recettes.txt | 1 +
+ 1 file changed, 1 insertion(+)
+ create mode 100644 recettes.txt
+$ git push
+To /tmp/serveur/carnet.git
+   6c5ae13..c0d3d54  main -> main
+$ git push origin --delete rubrique-recettes
+To /tmp/serveur/carnet.git
+ - [deleted]         rubrique-recettes
+$ git branch -d rubrique-recettes
+Deleted branch rubrique-recettes (was c0d3d54).
+\end{lstlisting}
+
+Côté Bob, la branche supprimée est encore listée jusqu'au prochain nettoyage :
+
+\begin{lstlisting}[style=terminal]
+$ git fetch
+From /tmp/serveur/carnet
+   6c5ae13..c0d3d54  main       -> origin/main
+$ git branch -r
+  origin/HEAD -> origin/main
+  origin/main
+  origin/rubrique-recettes
+$ git fetch --prune
+From /tmp/serveur/carnet
+ - [deleted]         (none)     -> origin/rubrique-recettes
+$ git branch -vv
+  main              6b4c568 [origin/main: behind 2] Ajoute une liste d'idées
+* rubrique-recettes c0d3d54 [origin/rubrique-recettes: gone] Ajoute la rubrique recettes
+$ git switch main
+$ git pull --ff-only
+Updating 6b4c568..c0d3d54
+Fast-forward
+ notes.txt    | 1 +
+ recettes.txt | 1 +
+ 2 files changed, 2 insertions(+)
+ create mode 100644 recettes.txt
+$ git branch -d rubrique-recettes
+Deleted branch rubrique-recettes (was c0d3d54).
+\end{lstlisting}
+
+\textbf{Interprétation.} Un \texttt{fetch} \emph{sans} \codeinline{--prune} ne retire pas \texttt{origin/rubrique-recettes} : la branche de suivi est une copie locale, que seul un nettoyage explicite supprime. Après \codeinline{--prune}, la branche locale de Bob signale \texttt{gone} (son amont n'existe plus).
+Avec \codeinline{-d}, \Git\ ne supprime cette branche que si ses commits sont déjà dans la branche courante (ici \texttt{main}, mise à jour par le \texttt{pull}) ; sinon il répond \texttt{error\string: the branch is not fully merged} et propose \codeinline{-D} (chapitre~4).
+
+\textbf{Vérification.} \codeinline{git branch -a} ne liste plus aucune trace de \texttt{rubrique-recettes} chez Alice comme chez Bob.
+
+%--------------------------------------------------------
+\subsection{Démonstration 5 : forcer la publication, avec ou sans bail}
+
+\textbf{Contexte.} Alice publie la branche personnelle \texttt{correctif-notes}, puis corrige le message de son commit (réécriture, chapitre~5). Ensuite, Bob y ajoute un commit sans qu'elle le sache.
+
+\begin{lstlisting}[style=terminal]
+$ git switch -c correctif-notes
+$ sed -i 's/réviser Git/réviser Git et GitHub/' notes.txt
+$ git commit -am "Corrige les notes du lunndi"
+[correctif-notes 8af1d5c] Corrige les notes du lunndi
+$ git push -u origin correctif-notes
+To /tmp/serveur/carnet.git
+ * [new branch]      correctif-notes -> correctif-notes
+branch 'correctif-notes' set up to track 'origin/correctif-notes'.
+$ git commit --amend -m "Corrige les notes du lundi"
+[correctif-notes 8432da9] Corrige les notes du lundi
+$ git push
+To /tmp/serveur/carnet.git
+ ! [rejected]        correctif-notes -> correctif-notes (non-fast-forward)
+error: failed to push some refs to '/tmp/serveur/carnet.git'
+hint: Updates were rejected because the tip of your current branch is behind
+hint: its remote counterpart. If you want to integrate the remote changes,
+hint: use 'git pull' before pushing again.
+hint: See the 'Note about fast-forwards' in 'git push --help' for details.
+$ git push --force-with-lease
+To /tmp/serveur/carnet.git
+ + 8af1d5c...8432da9 correctif-notes -> correctif-notes (forced update)
+\end{lstlisting}
+
+Le \texttt{push} simple est rejeté (le commit \texttt{8af1d5c} a été remplacé par \texttt{8432da9}). Avec \codeinline{--force-with-lease}, la poussée réussit : le serveur est exactement là où Alice l'a laissé (\texttt{8af1d5c}). Le signe \texttt{+} et la mention \texttt{forced update} signalent l'écrasement.
+Voici maintenant la situation où Bob a publié entre-temps :
+
+\begin{lstlisting}[style=terminal]
+$ git fetch
+From /tmp/serveur/carnet
+ * [new branch]      correctif-notes -> origin/correctif-notes
+$ git switch correctif-notes
+$ echo "Vendredi : préparer le chapitre 7" >> notes.txt
+$ git commit -am "Ajoute les notes du vendredi"
+[correctif-notes 60c599a] Ajoute les notes du vendredi
+$ git push
+To /tmp/serveur/carnet.git
+   8432da9..60c599a  correctif-notes -> correctif-notes
+\end{lstlisting}
+
+Côté Alice, qui n'a pas refait de \texttt{fetch}, elle amende à nouveau son commit et force :
+
+\begin{lstlisting}[style=terminal]
+$ git commit --amend -m "Corrige les notes du lundi (version finale)"
+[correctif-notes 49afdbd] Corrige les notes du lundi (version finale)
+$ git push --force-with-lease
+To /tmp/serveur/carnet.git
+ ! [rejected]        correctif-notes -> correctif-notes (stale info)
+error: failed to push some refs to '/tmp/serveur/carnet.git'
+$ git fetch
+From /tmp/serveur/carnet
+   8432da9..60c599a  correctif-notes -> origin/correctif-notes
+$ git log --oneline --graph --all --decorate -4
+* 49afdbd (HEAD -> correctif-notes) Corrige les notes du lundi (version finale)
+| * 60c599a (origin/correctif-notes) Ajoute les notes du vendredi
+| * 8432da9 Corrige les notes du lundi
+|/  
+* c0d3d54 (origin/main, main) Ajoute la rubrique recettes
+\end{lstlisting}
+
+\textbf{Interprétation.} Cette fois le serveur n'est plus là où Alice l'avait vu (\texttt{8432da9}) : il est sur \texttt{60c599a}. \codeinline{--force-with-lease} refuse (\texttt{stale info}) et épargne le commit de Bob. Avec \codeinline{--force}, ce commit aurait été effacé du serveur
+sans avertissement (il resterait seulement dans les copies de ceux qui l'ont récupéré, par exemple dans le reflog de Bob, chapitre~3). Après le \texttt{fetch}, Alice \emph{voit} le travail de Bob et peut décider : l'intégrer au sien, ou convenir avec lui d'une réécriture.
+
+\textbf{Vérification.} \codeinline{git log} montre les deux branches divergentes ; aucun commit n'a été perdu sur le serveur.
+
+%--------------------------------------------------------
+\subsection{Démonstration 6 : où le jeton est-il rangé ? Et à quoi ressemble une clé SSH}
+
+\textbf{Contexte.} Nous comparons deux assistants d'identifiants avec un jeton \emph{factice}, puis nous regardons une clé SSH (clé d'illustration, jetée aussitôt : n'utilisez jamais une clé publiée dans un livre).
+
+\begin{lstlisting}[style=terminal]
+$ git config --global credential.helper store
+$ printf 'protocol=https\nhost=github.com\nusername=alice-martin\npassword=jeton-factice-1234\n' | git credential approve
+$ cat ~/.git-credentials
+https://alice-martin:jeton-factice-1234@github.com
+$ stat -c '%a %n' ~/.git-credentials
+600 /home/alice/.git-credentials
+$ git config --global credential.helper 'cache --timeout=3600'
+$ git config --global --get-all credential.helper
+cache --timeout=3600
+\end{lstlisting}
+
+\textbf{Interprétation.} La commande \codeinline{git credential approve} est celle que \Git\ appelle lui-même après une authentification réussie. Avec \texttt{store}, le jeton est écrit \emph{en clair} dans un fichier ordinaire : les permissions (\texttt{600}) ne protègent ni d'une sauvegarde, ni d'une synchronisation de dossier personnel, ni d'un logiciel malveillant qui lit vos fichiers.
+Avec \texttt{cache}, rien n'est écrit sur le disque et le jeton est oublié après une heure.
+
+Génération d'une clé Ed25519 (les invites interactives sont celles que \texttt{ssh-keygen} affiche ; la clé, son empreinte et l'image \emph{randomart} sont une clé d'illustration, cohérente et jetée aussitôt) :
+
+\begin{lstlisting}[style=terminal]
+$ ssh-keygen -t ed25519 -C "alice.martin@example.com"
+Generating public/private ed25519 key pair.
+Enter file in which to save the key (/home/alice/.ssh/id_ed25519):
+Enter passphrase (empty for no passphrase):
+Enter same passphrase again:
+Your identification has been saved in /home/alice/.ssh/id_ed25519
+Your public key has been saved in /home/alice/.ssh/id_ed25519.pub
+The key fingerprint is:
+SHA256:D2L3+dwCcM0ypqg8Z4hdcY4WXBFEtbCnCZHYkxSgUU8 alice.martin@example.com
+The key's randomart image is:
++--[ED25519 256]--+
+|  ..o=E**+.      |
+|   o.o=..o .     |
+|  .  .oo. oo     |
+|      +.o+= o    |
+|      oBS= o     |
+|     .=oo+..     |
+|   + =    +.     |
+|  . * o    o..   |
+|     +      o..  |
++----[SHA256]-----+
+$ cat ~/.ssh/id_ed25519.pub
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFLnGPCagJYksGsBxybCD8y3pFdFsicO2lLd57gmSwvT alice.martin@example.com
+\end{lstlisting}
+
+\textbf{Interprétation.} La \emph{fingerprint} (empreinte) est un résumé court de la clé publique, utile pour la reconnaître ; l'image \emph{randomart} en est une représentation visuelle. La clé publique tient sur une ligne (algorithme, clé, commentaire) : c'est \emph{elle} que l'on copie sur \GitHub.
+Le fichier \texttt{id\_ed25519}, sans extension, est la clé privée : il ne se copie nulle part.
+
+\textbf{Vérification.} \codeinline{ssh-keygen -l -f ~/.ssh/id_ed25519.pub} réaffiche l'empreinte de la clé publique, ce qui permet de contrôler qu'il s'agit de la bonne clé avant de l'enregistrer.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Travaux pratiques}
+
+Les trois TP se suivent : le TP~1 publie TaskFlow sur \GitHub\ en HTTPS, le TP~2 passe à SSH, le TP~3 simule une collaboration. Dans les corrections, les sorties propres à \GitHub\ (URL, lignes \texttt{remote\string:}) sont données telles que \GitHub\ les affiche habituellement ;
+les empreintes et les nombres d'objets viennent d'une exécution réelle sur une reconstitution de TaskFlow, et \textbf{seront différents chez vous}.
+
+%--------------------------------------------------------
+\subsection{TP 1 : publier TaskFlow sur GitHub en HTTPS, avec un jeton}
+
+\begin{tp}[Publier TaskFlow sur GitHub (HTTPS)]~
+
+\tpsec{Objectif}
+Créer un dépôt \GitHub\ vide, générer un jeton d'accès à portée limitée, publier les vingt commits de TaskFlow, puis publier un commit supplémentaire sans ressaisir le jeton.
+
+\tpsec{Environnement et prérequis}
+Le dépôt \texttt{\home/dev/taskflow} contient les vingt commits de la fin du chapitre~5, sur \texttt{main}, répertoire propre. Un compte \GitHub\ (courriel vérifié) et un accès à Internet. Remplacez \texttt{alice-martin} par votre identifiant \GitHub\ dans toutes les commandes.
+Sous Windows (Git Bash), \Git\ est livré avec le \emph{Git Credential Manager} : passez l'étape~3 et laissez-le mémoriser le jeton.
+
+\tpsec{Fichiers nécessaires}
+Aucun nouveau fichier, si ce n'est la section à ajouter à la fin de \texttt{README.md} à l'étape~8 :
+
+\begin{lstlisting}[style=texte]
+
+## Dépôt
+
+Code source : https://github.com/alice-martin/taskflow
+\end{lstlisting}
+
+\tpsec{Étapes}
+\begin{enumerate}
+  \item Sur \GitHub, créez un dépôt : \emph{New repository}, nom \texttt{taskflow}, visibilité \emph{Private}. \textbf{Ne cochez ni README, ni .gitignore, ni licence} (le dépôt doit être \emph{vide}, sinon il contiendrait déjà un commit que vous n'avez pas). Validez, puis repérez l'URL HTTPS du dépôt.
+  \item Créez un jeton : \emph{Settings} $\to$ \emph{Developer settings} $\to$ \emph{Personal access tokens} $\to$ \emph{Fine-grained tokens} $\to$ \emph{Generate new token}. Nom \texttt{taskflow-portable}, expiration 30~jours, accès au seul dépôt \texttt{taskflow} (\emph{Only select repositories}), permission de dépôt \texttt{Contents} en \emph{Read and write}. Générez et \textbf{copiez le jeton} (il commence par \texttt{github\_pat\_} et ne sera plus affiché).
+  \item Configurez l'assistant d'identifiants :
+\begin{lstlisting}[style=terminal]
+git config --global credential.helper 'cache --timeout=3600'
+\end{lstlisting}
+  \item Placez-vous dans le dépôt, vérifiez l'état de départ : \codeinline{cd ~/dev/taskflow}, \codeinline{git status}, \codeinline{git remote -v} (aucune ligne attendue) et \verb!git log --oneline | wc -l! (vingt).
+  \item Enregistrez le dépôt distant, puis vérifiez :
+\begin{lstlisting}[style=terminal]
+git remote add origin https://github.com/alice-martin/taskflow.git
+git remote -v
+\end{lstlisting}
+  \item Publiez : \codeinline{git push -u origin main}. Lorsque \Git\ demande \texttt{Username}, saisissez votre identifiant ; à \texttt{Password}, \textbf{collez le jeton} (rien ne s'affiche pendant la saisie : c'est normal).
+  \item Contrôlez la liaison : \codeinline{git branch -vv}, \codeinline{git status}, \verb|git config --get-regexp '^branch\.main\.'| et, sur la page du dépôt dans le navigateur, le nombre de commits.
+  \item Ajoutez la section \og Dépôt \fg\ à la fin de \texttt{README.md} (avec votre identifiant), validez avec le message \og Ajoute le lien du dépôt GitHub au README \fg, vérifiez \codeinline{git status -sb}, puis publiez avec \codeinline{git push} (\emph{sans} ressaisir le jeton).
+  \item Contrôle de sécurité : \codeinline{git remote -v} ne doit \emph{pas} montrer le jeton, et \verb|grep -c github_pat .git/config| doit afficher \texttt{0}.
+\end{enumerate}
+
+\tpsec{Résultats attendus}
+\begin{raggedright}
+\begin{itemize}
+  \item étape~6 : \texttt{* [new branch] main -> main} puis \texttt{branch 'main' set up to track 'origin/main'.} ;
+  \item étape~7 : \texttt{[origin/main]} dans \codeinline{git branch -vv} ; \texttt{Your branch is up to date with 'origin/main'.} ; vingt commits sur la page \GitHub\ ;
+  \item étape~8 : \texttt{\#\# main...origin/main [ahead 1]} avant le \texttt{push}, aucune question d'identifiants au \texttt{push}, puis \texttt{68a5e32..} suivi de l'empreinte du nouveau commit (les vôtres seront différentes) ;
+  \item étape~9 : aucun jeton dans l'URL ni dans \texttt{.git/config}.
+\end{itemize}
+\end{raggedright}
+
+\tpsec{Vérifications à effectuer}
+\codeinline{git status} indique \texttt{up to date}, \codeinline{git log --oneline origin/main} affiche vingt et un commits, le fichier \texttt{README.md} s'affiche avec sa section \og Dépôt \fg\ sur \GitHub, et le jeton \texttt{taskflow-portable} apparaît dans votre liste de jetons.
+
+\tpsec{Erreurs possibles et résolution}
+\begin{raggedright}
+\begin{itemize}
+  \item \texttt{remote\string: Invalid username or token. Password authentication is not supported for Git operations.} suivi de \texttt{fatal\string: Authentication failed} : vous avez saisi le \emph{mot de passe du compte} (qui n'est plus accepté) ou un jeton mal copié ou expiré. Recommencez avec le jeton ; si l'assistant a mémorisé une mauvaise valeur, \codeinline{git credential-cache exit} l'oublie.
+  \item \texttt{The requested URL returned error\string: 403} : le jeton n'a pas la permission \texttt{Contents} en écriture, ou ne couvre pas ce dépôt. Modifiez ses permissions (ou générez-en un autre) puis réessayez.
+  \item \texttt{remote\string: Repository not found.} : URL erronée (vérifiez l'identifiant et le nom) ou jeton sans accès à ce dépôt privé (\GitHub\ répond \og introuvable \fg\ plutôt que de révéler son existence). Corrigez avec \codeinline{git remote set-url origin url}.
+  \item \texttt{(fetch first)} au premier \texttt{push} : le dépôt a été créé \emph{avec} un README ou une licence. Voir la correction ci-dessous.
+  \item \texttt{Could not resolve host\string: github.com} : problème de réseau, pas d'authentification.
+\end{itemize}
+\end{raggedright}
+\end{tp}
+
+\begin{correction}
+\textbf{Publication (étapes~4 à~7).}
+
+\begin{lstlisting}[style=terminal]
+$ cd ~/dev/taskflow
+$ git status
+On branch main
+nothing to commit, working tree clean
+$ git remote -v
+$ git remote add origin https://github.com/alice-martin/taskflow.git
+$ git remote -v
+origin	https://github.com/alice-martin/taskflow.git (fetch)
+origin	https://github.com/alice-martin/taskflow.git (push)
+$ git push -u origin main
+Username for 'https://github.com': alice-martin
+Password for 'https://alice-martin@github.com':
+Enumerating objects: 57, done.
+Counting objects: 100% (57/57), done.
+Compressing objects: 100% (55/55), done.
+Writing objects: 100% (57/57), 5.94 KiB | 1.49 MiB/s, done.
+Total 57 (delta 27), reused 0 (delta 0), pack-reused 0
+remote: Resolving deltas: 100% (27/27), done.
+To https://github.com/alice-martin/taskflow.git
+ * [new branch]      main -> main
+branch 'main' set up to track 'origin/main'.
+$ git branch -vv
+* main 68a5e32 [origin/main] Utilise trier_par_etat dans l'exemple
+$ git status
+On branch main
+Your branch is up to date with 'origin/main'.
+
+nothing to commit, working tree clean
+$ git config --get-regexp '^remote\.origin\.'
+remote.origin.url https://github.com/alice-martin/taskflow.git
+remote.origin.fetch +refs/heads/*:refs/remotes/origin/*
+$ git config --get-regexp '^branch\.main\.'
+branch.main.remote origin
+branch.main.merge refs/heads/main
+\end{lstlisting}
+
+57 objets ont été envoyés : 20 commits, 19 arbres (répertoires) et 18 fichiers (le nombre exact dépend de votre historique). Le jeton n'apparaît nulle part : \Git\ l'a transmis à l'assistant d'identifiants, qui le garde en mémoire une heure.
+
+\textbf{Second commit et vérification de sécurité (étapes~8 et~9).}
+
+\begin{lstlisting}[style=terminal]
+$ git commit -am "Ajoute le lien du dépôt GitHub au README"
+[main 9a58b42] Ajoute le lien du dépôt GitHub au README
+ 1 file changed, 4 insertions(+)
+$ git status -sb
+## main...origin/main [ahead 1]
+$ git push
+To https://github.com/alice-martin/taskflow.git
+   68a5e32..9a58b42  main -> main
+$ git log --oneline --decorate -3
+9a58b42 (HEAD -> main, origin/main) Ajoute le lien du dépôt GitHub au README
+68a5e32 Utilise trier_par_etat dans l'exemple
+6b97539 Ajoute trier_par_etat
+$ git log --oneline origin/main | wc -l
+21
+$ grep -c github_pat .git/config
+0
+\end{lstlisting}
+
+Le deuxième \texttt{push} n'a posé aucune question : l'assistant a fourni le jeton. Le fichier \texttt{README.md} final (le même que celui de la fin du TP~3, qui y ajoute une section \og Contribuer \fg) est donné dans \texttt{codes/readme-taskflow-v5.md}.
+
+\textbf{Si le dépôt a été créé avec un README (erreur fréquente).} Le premier \texttt{push} est rejeté, car le serveur possède déjà un commit que vous n'avez pas, \emph{et qui n'a aucun ancêtre commun avec les vôtres} :
+
+\begin{lstlisting}[style=terminal]
+$ git push -u origin main
+To https://github.com/alice-martin/taskflow.git
+ ! [rejected]        main -> main (fetch first)
+error: failed to push some refs to 'https://github.com/alice-martin/taskflow.git'
+$ git pull --no-rebase origin main
+From https://github.com/alice-martin/taskflow
+ * branch            main       -> FETCH_HEAD
+ * [new branch]      main       -> origin/main
+fatal: refusing to merge unrelated histories
+$ git pull --rebase origin main
+From https://github.com/alice-martin/taskflow
+ * branch            main       -> FETCH_HEAD
+Successfully rebased and updated refs/heads/main.
+$ git push -u origin main
+To https://github.com/alice-martin/taskflow.git
+   475d81d..961b2eb  main -> main
+branch 'main' set up to track 'origin/main'.
+\end{lstlisting}
+
+(Sortie d'un dépôt de test de deux commits, l'URL de \GitHub\ remplaçant celle du serveur de test ; les empreintes sont donc celles de ce dépôt.) Le rebase rejoue vos commits \emph{au-dessus} du commit initial du serveur : ils sont encore locaux, la règle du chapitre~5 est respectée.
+La fusion, elle, est refusée tant qu'on n'ajoute pas \codeinline{--allow-unrelated-histories}. La bonne pratique est d'éviter le problème : \emph{créez le dépôt vide}.
+\end{correction}
+
+%--------------------------------------------------------
+\subsection{TP 2 : passer en SSH}
+
+\begin{tp}[Remplacer le jeton HTTPS par une clé SSH]~
+
+\tpsec{Objectif}
+Générer une paire de clés Ed25519 protégée par une phrase secrète, enregistrer la clé publique sur \GitHub, vérifier la connexion, puis basculer TaskFlow sur l'URL SSH et révoquer le jeton devenu inutile.
+
+\tpsec{Environnement et prérequis}
+Le TP~1 est terminé. Un terminal Linux (ou Git Bash sous Windows, qui fournit \texttt{ssh}). Remplacez \texttt{alice-martin} et l'adresse de courriel par les vôtres.
+
+\tpsec{Fichiers nécessaires}
+Aucun. Le fichier facultatif \texttt{codes/ssh-config-github.txt} est donné à la fin, dans la correction.
+
+\tpsec{Étapes}
+\begin{enumerate}
+  \item Regardez si vous possédez déjà une clé : \codeinline{ls -l ~/.ssh}. Si \texttt{id\_ed25519} existe déjà, \textbf{ne l'écrasez pas} : donnez un autre nom à la nouvelle clé (option \codeinline{-f}) ou réutilisez l'existante.
+  \item Générez la clé : \codeinline{ssh-keygen -t ed25519 -C "alice.martin@example.com"}. Acceptez l'emplacement proposé (touche Entrée) et saisissez deux fois une phrase secrète longue.
+  \item Démarrez l'agent et chargez la clé : \codeinline{eval "$(ssh-agent -s)"} puis \codeinline{ssh-add ~/.ssh/id_ed25519}. Vérifiez avec \codeinline{ssh-add -l}.
+  \item Affichez la clé \emph{publique} : \codeinline{cat ~/.ssh/id_ed25519.pub}. Sur \GitHub\ : \emph{Settings} $\to$ \emph{SSH and GPG keys} $\to$ \emph{New SSH key}, titre \og Portable Kolwezi \fg, type authentification, collez la ligne \emph{entière}, validez.
+  \item Testez : \codeinline{ssh -T git@github.com}. Au premier contact, \textbf{comparez l'empreinte} affichée à celle de la page officielle citée en bibliographie, puis répondez \texttt{yes}.
+  \item Basculez TaskFlow sur SSH : \codeinline{cd ~/dev/taskflow}, \codeinline{git remote set-url origin git@github.com:alice-martin/taskflow.git}, \codeinline{git remote -v}.
+  \item Vérifiez l'accès : \codeinline{git fetch} (silencieux si tout va bien) puis \codeinline{git push} (qui doit répondre \texttt{Everything up-to-date}) et \codeinline{git branch -vv}.
+  \item Vérifiez les permissions :
+\begin{lstlisting}[style=terminal]
+stat -c '%a %n' ~/.ssh ~/.ssh/id_ed25519 ~/.ssh/id_ed25519.pub
+\end{lstlisting}
+  \item Nettoyage : sur \GitHub, supprimez le jeton \texttt{taskflow-portable} (\emph{Developer settings} $\to$ \emph{Fine-grained tokens} $\to$ \emph{Delete}), puis \codeinline{git credential-cache exit}.
+\end{enumerate}
+
+\tpsec{Résultats attendus}
+\begin{raggedright}
+\begin{itemize}
+  \item étape~3 : \texttt{Identity added\string: \dots} ; \codeinline{ssh-add -l} liste une clé \texttt{(ED25519)} ;
+  \item étape~5 : \texttt{Hi alice-martin\string! You've successfully authenticated, but GitHub does not provide shell access.} ;
+  \item étape~6 : les deux lignes de \codeinline{git remote -v} utilisent l'URL \texttt{git@github.com\string:\dots} ;
+  \item étape~7 : \texttt{Everything up-to-date} ; la branche amont est toujours \texttt{origin/main} ;
+  \item étape~8 : \texttt{700} pour le dossier, \texttt{600} pour la clé privée, \texttt{644} pour la clé publique.
+\end{itemize}
+\end{raggedright}
+
+\tpsec{Vérifications à effectuer}
+La clé figure dans la liste de \emph{SSH and GPG keys} avec la mention d'une première utilisation ; \codeinline{git push} ne demande aucun jeton ; le jeton n'existe plus dans votre liste.
+
+\tpsec{Erreurs possibles et résolution}
+\begin{raggedright}
+\begin{itemize}
+  \item \texttt{git@github.com\string: Permission denied (publickey).} : \GitHub\ ne reconnaît aucune de vos clés. Vérifiez que l'agent a bien la clé (\codeinline{ssh-add -l} répondant \texttt{The agent has no identities.} signifie qu'il faut refaire \codeinline{ssh-add}), que vous avez collé la clé \emph{publique} \emph{entière} sur \emph{votre} compte, et que l'URL commence bien par \texttt{git@}.
+  \item \texttt{Host key verification failed.} : l'empreinte du serveur ne correspond pas à celle enregistrée dans \texttt{known\_hosts}. Ne forcez pas : comparez avec la page officielle avant toute modification.
+  \item \texttt{WARNING\string: UNPROTECTED PRIVATE KEY FILE\string!} et \texttt{Permissions 0644 for \dots\ are too open.} : la clé privée est lisible par d'autres, \texttt{ssh} l'ignore. Corrigez avec \codeinline{chmod 600 ~/.ssh/id_ed25519}.
+  \item \texttt{Agent admitted failure to sign using the key.} : l'agent n'a pas chargé la clé ; relancez \codeinline{ssh-add}.
+  \item \texttt{ssh\string: Could not resolve hostname github.com} : problème de réseau.
+\end{itemize}
+\end{raggedright}
+\end{tp}
+
+\begin{correction}
+\textbf{Génération, agent et test (étapes~2 à~5).} La génération de la clé est celle de la démonstration~6. Suite des opérations (formats habituels d'\texttt{ssh-agent} et de \GitHub) :
+
+\begin{lstlisting}[style=terminal]
+$ eval "$(ssh-agent -s)"
+Agent pid 4127
+$ ssh-add ~/.ssh/id_ed25519
+Enter passphrase for /home/alice/.ssh/id_ed25519:
+Identity added: /home/alice/.ssh/id_ed25519 (alice.martin@example.com)
+$ ssh-add -l
+256 SHA256:D2L3+dwCcM0ypqg8Z4hdcY4WXBFEtbCnCZHYkxSgUU8 alice.martin@example.com (ED25519)
+$ ssh -T git@github.com
+Hi alice-martin! You've successfully authenticated, but GitHub does not provide shell access.
+\end{lstlisting}
+
+\textbf{Basculement du dépôt (étapes~6 à~8).}
+
+\begin{lstlisting}[style=terminal]
+$ cd ~/dev/taskflow
+$ git remote set-url origin git@github.com:alice-martin/taskflow.git
+$ git remote -v
+origin	git@github.com:alice-martin/taskflow.git (fetch)
+origin	git@github.com:alice-martin/taskflow.git (push)
+$ git fetch
+$ git push
+Everything up-to-date
+$ git branch -vv
+* main 9a58b42 [origin/main] Ajoute le lien du dépôt GitHub au README
+$ stat -c '%a %n' ~/.ssh ~/.ssh/id_ed25519 ~/.ssh/id_ed25519.pub
+700 /home/alice/.ssh
+600 /home/alice/.ssh/id_ed25519
+644 /home/alice/.ssh/id_ed25519.pub
+\end{lstlisting}
+
+Seule l'URL a changé : le nom \texttt{origin}, l'historique et la branche amont sont intacts. \codeinline{git fetch} silencieux et \texttt{Everything up-to-date} prouvent que la connexion SSH fonctionne \emph{sans jeton} ; le jeton du TP~1 peut donc être révoqué.
+
+\textbf{Fichier \texttt{\home/.ssh/config} facultatif} (il fixe la clé à utiliser pour \texttt{github.com} et la charge automatiquement dans l'agent) :
+
+\myinputlisting[texte]{codes/ssh-config-github.txt}
+\end{correction}
+
+%--------------------------------------------------------
+\subsection{TP 3 : deux copies, une divergence, une branche partagée}
+
+\begin{tp}[Collaborer à deux sur TaskFlow]~
+
+\tpsec{Objectif}
+Simuler un collègue (Bob) avec un second clone, provoquer puis résoudre un push rejeté sans rien perdre, enfin partager, fusionner et supprimer une branche distante.
+
+\tpsec{Environnement et prérequis}
+Le TP~2 est terminé : \texttt{origin} utilise l'URL SSH. Deux dossiers sur la même machine : \texttt{\home/dev/taskflow} (Alice) et \texttt{\home/dev/taskflow-bob} (Bob, à créer). Bob publie avec \emph{vos} identifiants \GitHub\ ; seul le nom d'auteur de ses commits change (configuration locale).
+
+\tpsec{Fichiers nécessaires}
+Section à ajouter par Bob à la fin de \texttt{README.md} :
+
+\begin{lstlisting}[style=texte]
+
+## Contribuer
+
+Ouvrez une issue avant tout changement important.
+\end{lstlisting}
+
+Fonction ajoutée par Alice dans \texttt{taskflow.py} (après \texttt{supprimer\_tache}, avec deux lignes vides de part et d'autre) :
+
+\begin{lstlisting}[style=python]
+def renommer_tache(numero, nouveau_titre):
+    """Change le titre de la tâche portant ce numéro (à partir de 1)."""
+    taches[numero - 1]["titre"] = nouveau_titre
+\end{lstlisting}
+
+Fichier \texttt{EXEMPLES.md} créé par Bob :
+
+\myinputlisting[texte]{codes/exemples-taskflow.md}
+
+\tpsec{Étapes}
+\begin{enumerate}
+  \item \emph{Partie A : une divergence.} Créez la copie de Bob : \codeinline{cd ~/dev}, \codeinline{git clone git@github.com:alice-martin/taskflow.git taskflow-bob}, \codeinline{cd taskflow-bob}. Donnez-lui une identité locale : \codeinline{git config user.name "Bob Durand"} et \codeinline{git config user.email "bob.durand@example.com"}.
+  \item Bob ajoute la section \og Contribuer \fg\ au README, valide (\og Ajoute une section Contribuer au README \fg) et publie avec \codeinline{git push}.
+  \item Alice, \emph{sans rien récupérer}, ajoute \texttt{renommer\_tache} dans \texttt{\home/dev/taskflow}, valide (\og Ajoute renommer\_tache \fg) et tente \codeinline{git push}. Lisez le message d'erreur.
+  \item Réglez le garde-fou \codeinline{git config --global pull.ff only}, puis lancez \codeinline{git pull}. Que se passe-t-il ? Lisez \codeinline{git status -sb}.
+  \item Intégrez par rebase : \codeinline{git pull --rebase}. Affichez \codeinline{git log --oneline --graph --decorate -5}, relancez \codeinline{python3 taskflow.py} (il doit toujours fonctionner), puis publiez avec \codeinline{git push}.
+  \item \emph{Partie B : une branche partagée.} Chez Bob : \codeinline{git pull --ff-only}, \codeinline{git switch -c docs-exemples}, créez \texttt{EXEMPLES.md}, validez (\og Ajoute un fichier d'exemples \fg), puis \codeinline{git push -u origin docs-exemples}.
+  \item Chez Alice : \codeinline{git fetch}, \codeinline{git branch -r}, \codeinline{git switch docs-exemples}, \codeinline{git log --oneline main..origin/docs-exemples}.
+  \item Alice fusionne et nettoie : \codeinline{git switch main}, \codeinline{git merge docs-exemples}, \codeinline{git push}, \codeinline{git push origin --delete docs-exemples}, \codeinline{git branch -d docs-exemples}.
+  \item Chez Bob : \codeinline{git fetch --prune}, \codeinline{git branch -vv}, \codeinline{git switch main}, \codeinline{git pull --ff-only}, \codeinline{git branch -d docs-exemples}.
+  \item \emph{Question.} Le chapitre~5 interdit de rebaser une branche publiée. Pourquoi \codeinline{git pull --rebase} était-il acceptable à l'étape~5 ?
+\end{enumerate}
+
+\tpsec{Résultats attendus}
+\begin{raggedright}
+\begin{itemize}
+  \item étape~3 : \texttt{\string! [rejected] main -> main (fetch first)} ;
+  \item étape~4 : \texttt{fatal\string: Not possible to fast-forward, aborting.} ; \texttt{\#\# main...origin/main [ahead 1, behind 1]} ;
+  \item étape~5 : \texttt{Successfully rebased and updated refs/heads/main.} ; un historique \emph{linéaire} ; le \texttt{push} réussit ;
+  \item étape~7 : \texttt{origin/docs-exemples} apparaît ; \texttt{branch 'docs-exemples' set up to track \dots} ;
+  \item étape~8 : \texttt{Fast-forward} puis \texttt{- [deleted] docs-exemples} ;
+  \item étape~9 : \texttt{[origin/docs-exemples\string: gone]} avant le nettoyage final.
+\end{itemize}
+\end{raggedright}
+
+\tpsec{Vérifications à effectuer}
+Dans les deux dossiers : \codeinline{git status} est propre et à jour ; \codeinline{git branch -a} ne liste plus \texttt{docs-exemples} ; \verb!git log --oneline | wc -l! affiche vingt-quatre ; les empreintes de \texttt{main} sont identiques côté Alice, côté Bob et sur \GitHub.
+
+\tpsec{Erreurs possibles et résolution}
+\begin{raggedright}
+\begin{itemize}
+  \item \texttt{Author identity unknown} chez Bob : l'identité locale de l'étape~1 n'a pas été réglée ; réglez-la puis \codeinline{git commit --amend --reset-author --no-edit}.
+  \item un conflit apparaît au rebase : Alice et Bob ont modifié le même endroit ; résolvez comme au chapitre~5 (\codeinline{git add}, \codeinline{git rebase --continue}) ou \codeinline{git rebase --abort}.
+  \item \texttt{error\string: the branch 'docs-exemples' is not fully merged} chez Bob : mettez d'abord \texttt{main} à jour (\codeinline{git pull --ff-only}) ; n'utilisez \codeinline{-D} que si la branche est bien perdue exprès.
+  \item \codeinline{git pull} chez Bob répond \texttt{Already up to date} alors qu'Alice a publié : Alice a oublié de \emph{pousser}.
+\end{itemize}
+\end{raggedright}
+\end{tp}
+
+\begin{correction}
+\textbf{Partie A : la divergence.}
+
+\begin{lstlisting}[style=terminal]
+$ cd ~/dev
+$ git clone git@github.com:alice-martin/taskflow.git taskflow-bob
+Cloning into 'taskflow-bob'...
+remote: Enumerating objects: 60, done.
+remote: Counting objects: 100% (60/60), done.
+remote: Compressing objects: 100% (58/58), done.
+remote: Total 60 (delta 28), reused 0 (delta 0), pack-reused 0
+Receiving objects: 100% (60/60), 6.30 KiB | 6.30 MiB/s, done.
+Resolving deltas: 100% (28/28), done.
+$ cd taskflow-bob
+$ git log --oneline --decorate -3
+9a58b42 (HEAD -> main, origin/main, origin/HEAD) Ajoute le lien du dépôt GitHub au README
+68a5e32 Utilise trier_par_etat dans l'exemple
+6b97539 Ajoute trier_par_etat
+$ git commit -am "Ajoute une section Contribuer au README"
+[main 4eb81f3] Ajoute une section Contribuer au README
+ 1 file changed, 4 insertions(+)
+$ git push
+To github.com:alice-martin/taskflow.git
+   9a58b42..4eb81f3  main -> main
+\end{lstlisting}
+
+Chez Alice, qui n'a pas récupéré le commit de Bob :
+
+\begin{lstlisting}[style=terminal]
+$ cd ~/dev/taskflow
+$ git commit -am "Ajoute renommer_tache"
+[main 463b0bf] Ajoute renommer_tache
+ 1 file changed, 5 insertions(+)
+$ git push
+To github.com:alice-martin/taskflow.git
+ ! [rejected]        main -> main (fetch first)
+error: failed to push some refs to 'github.com:alice-martin/taskflow.git'
+hint: Updates were rejected because the remote contains work that you do not
+hint: have locally. This is usually caused by another repository pushing to
+hint: the same ref. If you want to integrate the remote changes, use
+hint: 'git pull' before pushing again.
+hint: See the 'Note about fast-forwards' in 'git push --help' for details.
+$ git config --global pull.ff only
+$ git pull
+From github.com:alice-martin/taskflow
+   9a58b42..4eb81f3  main       -> origin/main
+hint: Diverging branches can't be fast-forwarded, you need to either:
+hint: 	git merge --no-ff
+hint: or:
+hint: 	git rebase
+hint: Disable this message with "git config advice.diverging false"
+fatal: Not possible to fast-forward, aborting.
+$ git status -sb
+## main...origin/main [ahead 1, behind 1]
+$ git pull --rebase
+Successfully rebased and updated refs/heads/main.
+$ git log --oneline --graph --decorate -5
+* a0a4c8c (HEAD -> main) Ajoute renommer_tache
+* 4eb81f3 (origin/main) Ajoute une section Contribuer au README
+* 9a58b42 Ajoute le lien du dépôt GitHub au README
+* 68a5e32 Utilise trier_par_etat dans l'exemple
+* 6b97539 Ajoute trier_par_etat
+$ python3 taskflow.py
+Commandes : ajouter, lister, terminer, supprimer
+1. [x] Écrire le chapitre 2
+Total : 1 tâche(s)
+Terminées : 1
+$ git push
+To github.com:alice-martin/taskflow.git
+   4eb81f3..a0a4c8c  main -> main
+\end{lstlisting}
+
+Le \texttt{pull} a fait son \texttt{fetch} (la branche de suivi a avancé) mais a refusé d'intégrer : c'est le réglage \texttt{pull.ff only}. Le rebase a rejoué le commit d'Alice (\texttt{463b0bf} est devenu \texttt{a0a4c8c}) au-dessus de celui de Bob. C'était sans danger : \texttt{463b0bf} n'avait \emph{jamais été publié} (le \texttt{push} avait été rejeté).
+\textbf{Réponse à la question} : le rebase ne réécrit que des commits qui n'existent pas encore sur le serveur ; ceux de Bob, déjà publiés, ne sont pas touchés.
+
+\textbf{Partie B : la branche partagée.}
+
+\begin{lstlisting}[style=terminal]
+$ cd ~/dev/taskflow-bob
+$ git pull --ff-only
+From github.com:alice-martin/taskflow
+   4eb81f3..a0a4c8c  main       -> origin/main
+Updating 4eb81f3..a0a4c8c
+Fast-forward
+ taskflow.py | 5 +++++
+ 1 file changed, 5 insertions(+)
+$ git switch -c docs-exemples
+Switched to a new branch 'docs-exemples'
+$ git commit -m "Ajoute un fichier d'exemples"
+[docs-exemples 1127ce6] Ajoute un fichier d'exemples
+ 1 file changed, 5 insertions(+)
+ create mode 100644 EXEMPLES.md
+$ git push -u origin docs-exemples
+To github.com:alice-martin/taskflow.git
+ * [new branch]      docs-exemples -> docs-exemples
+branch 'docs-exemples' set up to track 'origin/docs-exemples'.
+\end{lstlisting}
+
+\begin{lstlisting}[style=terminal]
+$ cd ~/dev/taskflow
+$ git fetch
+From github.com:alice-martin/taskflow
+ * [new branch]      docs-exemples -> origin/docs-exemples
+$ git branch -r
+  origin/docs-exemples
+  origin/main
+$ git switch docs-exemples
+Switched to a new branch 'docs-exemples'
+branch 'docs-exemples' set up to track 'origin/docs-exemples'.
+$ git log --oneline main..origin/docs-exemples
+1127ce6 Ajoute un fichier d'exemples
+$ git switch main
+Switched to branch 'main'
+Your branch is up to date with 'origin/main'.
+$ git merge docs-exemples
+Updating a0a4c8c..1127ce6
+Fast-forward
+ EXEMPLES.md | 5 +++++
+ 1 file changed, 5 insertions(+)
+ create mode 100644 EXEMPLES.md
+$ git push
+To github.com:alice-martin/taskflow.git
+   a0a4c8c..1127ce6  main -> main
+$ git push origin --delete docs-exemples
+To github.com:alice-martin/taskflow.git
+ - [deleted]         docs-exemples
+$ git branch -d docs-exemples
+Deleted branch docs-exemples (was 1127ce6).
+\end{lstlisting}
+
+Enfin chez Bob :
+
+\begin{lstlisting}[style=terminal]
+$ cd ~/dev/taskflow-bob
+$ git fetch --prune
+From github.com:alice-martin/taskflow
+ - [deleted]         (none)     -> origin/docs-exemples
+   a0a4c8c..1127ce6  main       -> origin/main
+$ git branch -vv
+* docs-exemples 1127ce6 [origin/docs-exemples: gone] Ajoute un fichier d'exemples
+  main          a0a4c8c [origin/main: behind 1] Ajoute renommer_tache
+$ git switch main
+$ git pull --ff-only
+Updating a0a4c8c..1127ce6
+Fast-forward
+ EXEMPLES.md | 5 +++++
+ 1 file changed, 5 insertions(+)
+ create mode 100644 EXEMPLES.md
+$ git branch -d docs-exemples
+Deleted branch docs-exemples (was 1127ce6).
+$ cd ~/dev/taskflow
+$ git log --oneline -6
+1127ce6 Ajoute un fichier d'exemples
+a0a4c8c Ajoute renommer_tache
+4eb81f3 Ajoute une section Contribuer au README
+9a58b42 Ajoute le lien du dépôt GitHub au README
+68a5e32 Utilise trier_par_etat dans l'exemple
+6b97539 Ajoute trier_par_etat
+$ git log --oneline | wc -l
+24
+\end{lstlisting}
+
+\textbf{États finaux.} Votre configuration globale, puis \texttt{taskflow.py} et \texttt{README.md} (le dossier \texttt{taskflow-bob} peut être supprimé ; \texttt{EXEMPLES.md} est celui de l'énoncé) :
+
+\myinputlisting[gitconfig]{codes/gitconfig-alice-v2.txt}
+
+\myinputlisting[texte]{codes/readme-taskflow-v5.md}
+
+\myinputlisting[python]{codes/taskflow-v6.py}
+\end{correction}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Pièges et bonnes pratiques}
+
+Les erreurs ci-dessous sont classées par gravité croissante.
+
+\begin{pieges}
+\textbf{Erreurs sans gravité (mais coûteuses en temps).}
+\begin{itemize}
+  \item \textbf{Croire que \texttt{git status} interroge le serveur.} Il compare avec la dernière copie de \texttt{origin/main}. Lancez \codeinline{git fetch} avant de conclure que vous êtes à jour.
+  \item \textbf{Oublier \texttt{-u} à la première publication d'une branche.} \codeinline{git push} refuse alors de deviner la destination ; \codeinline{git push -u origin nom} règle le problème une fois pour toutes.
+  \item \textbf{Créer le dépôt \GitHub\ avec un README, une licence ou un .gitignore} alors que l'on possède déjà un dépôt local : les deux historiques n'ont aucun ancêtre commun. Créez le dépôt \emph{vide}.
+  \item \textbf{Mélanger les URL.} Le dépôt configuré en HTTPS réclame un jeton même si vous avez installé une clé SSH ; \codeinline{git remote -v} dit quelle forme est utilisée, \codeinline{git remote set-url} la change.
+  \item \textbf{Confondre une branche locale, sa branche de suivi et la branche du serveur} : \texttt{main}, \texttt{origin/main} et \texttt{main} sur \GitHub\ sont trois objets distincts (figure~\ref{fig:distants-trois}).
+  \item \textbf{Laisser des branches mortes} sur le serveur et dans les copies locales : supprimez-les (\codeinline{git push origin --delete}) et nettoyez (\codeinline{git fetch --prune}).
+\end{itemize}
+
+\textbf{Erreurs pouvant entraîner une perte de données.}
+\begin{itemize}
+  \item \textbf{\codeinline{git push --force}} : écrase la branche du serveur et \emph{efface les commits d'autrui}. Préférez \codeinline{--force-with-lease}, et jamais sur une branche partagée.
+  \item \textbf{Rebaser une branche déjà publiée} puis forcer la publication : vos collègues se retrouvent avec des doublons et des conflits (chapitre~5).
+  \item \textbf{Supprimer une branche distante contenant des commits non fusionnés} (\codeinline{git push origin --delete}) : si personne n'en a de copie, le travail est perdu. Vérifiez avec \codeinline{git log main..origin/nom}.
+  \item \textbf{\codeinline{git reset --hard origin/main} par réflexe} : jette sans retour vos commits locaux non publiés et vos modifications (chapitre~3).
+  \item \textbf{Supprimer son clone avant d'avoir publié} : des commits qui n'existent que localement n'ont pas d'autre copie. \texttt{git status} dit \texttt{ahead N} : c'est la liste de ce qui n'est pas encore sauvegardé.
+  \item \textbf{Cloner dans un dossier déjà suivi par \Git} ou lancer \codeinline{git pull} avec des modifications en cours : on obtient des dépôts imbriqués ou des conflits mêlés au travail non validé.
+\end{itemize}
+
+\textbf{Mauvaises pratiques présentant un risque de sécurité.}
+\begin{itemize}
+  \item \textbf{Mettre le jeton dans l'URL} (\verb|https://utilisateur:jeton@github.com/...|) : il est lisible dans \texttt{.git/config}, dans \codeinline{git remote -v} et dans l'historique du terminal.
+  \item \textbf{\codeinline{credential.helper store}} : le jeton est écrit en clair dans \texttt{\home/.git-credentials}.
+  \item \textbf{Un jeton classique, à large portée et sans expiration}, utilisé pour tout et sur toutes les machines : une seule fuite donne accès à tous vos dépôts. Un jeton par usage, limité à un dépôt, avec une échéance.
+  \item \textbf{Copier la clé privée} sur un autre ordinateur, la valider dans un dépôt, la coller sur \GitHub\ à la place de la clé publique, ou ne pas la protéger par une phrase secrète.
+  \item \textbf{Accepter sans comparer l'empreinte de l'hôte} au premier contact SSH, ou désactiver la vérification (\texttt{StrictHostKeyChecking no}) pour « faire taire » un avertissement : c'est ouvrir la porte à l'interception.
+  \item \textbf{Valider un fichier de secrets} (\texttt{.env}, clés d'API) en pensant le retirer ensuite : l'historique le conserve. Révoquez le secret, puis nettoyez (chapitres~10 et~12).
+  \item \textbf{Utiliser ses identifiants sur un ordinateur partagé} (cybercafé, salle de TP) sans les effacer à la fin (\codeinline{git credential-cache exit}, déconnexion).
+  \item \textbf{Laisser son adresse de courriel personnelle dans des commits publics} alors que l'adresse de substitution \texttt{noreply} existe.
+\end{itemize}
+\end{pieges}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Quiz d'auto-évaluation}
+
+\begin{quiz}
+Chaque question n'a qu'une seule bonne réponse. Répondez d'abord de tête, puis lisez la correction.
+
+\begin{qcm}
+Un collègue vient de publier un commit sur \texttt{main}. Vous n'avez rien lancé d'autre depuis ce matin et vous tapez \codeinline{git status}. Que lisez-vous le plus probablement ?
+\begin{choix}
+  \item \texttt{Your branch is behind 'origin/main' by 1 commit}.
+  \item \texttt{Your branch and 'origin/main' have diverged}.
+  \item \texttt{Your branch is up to date with 'origin/main'}.
+  \item Une erreur de connexion, car \Git\ interroge le serveur.
+\end{choix}
+\begin{reponse}{C}
+\codeinline{git status} ne contacte pas le serveur : il compare \texttt{main} à la branche de suivi \texttt{origin/main}, qui date de votre dernier \texttt{fetch}, \texttt{pull} ou \texttt{push}. Tant que vous n'avez rien récupéré, \Git\ ignore le commit de votre collègue et annonce que vous êtes à jour.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+Que modifie exactement \codeinline{git fetch} ?
+\begin{choix}
+  \item Votre branche locale \texttt{main} et votre répertoire de travail.
+  \item Les branches de suivi à distance (comme \texttt{origin/main}) et la base d'objets, mais ni vos branches locales ni vos fichiers.
+  \item Uniquement la branche \texttt{main} du serveur.
+  \item L'index (la zone de préparation), pour y mettre les nouveautés.
+\end{choix}
+\begin{reponse}{B}
+\texttt{fetch} télécharge les objets nouveaux et déplace les branches de suivi ; il ne touche ni aux branches locales, ni à l'index, ni au répertoire de travail. C'est ce qui le rend sûr, contrairement à \codeinline{git pull} qui enchaîne ensuite une fusion ou un rebase.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+Votre \codeinline{git push} est rejeté avec \texttt{(fetch first)}. Quelle est la bonne réaction ?
+\begin{choix}
+  \item Relancer avec \codeinline{git push --force}, pour passer outre.
+  \item Supprimer la branche locale et la recréer.
+  \item Cloner à nouveau le dépôt et recopier vos fichiers.
+  \item Récupérer les commits du serveur, les intégrer (fusion ou rebase), puis publier de nouveau.
+\end{choix}
+\begin{reponse}{D}
+Le rejet signifie que le serveur contient des commits que vous n'avez pas : \emph{quelqu'un a publié avant vous}. On les récupère et on les intègre (\codeinline{git pull --rebase} ou \codeinline{git pull --no-rebase}), puis on publie. \codeinline{--force} effacerait le travail de l'autre.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+Après un \codeinline{git pull}, \Git\ répond \texttt{fatal\string: Need to specify how to reconcile divergent branches}. Que signifie ce message ?
+\begin{choix}
+  \item Votre branche et celle du serveur ont chacune des commits que l'autre n'a pas ; il faut choisir comment les réunir (fusion, rebase) ou n'accepter que l'avance rapide.
+  \item Le serveur est injoignable et \Git\ n'a rien téléchargé.
+  \item Votre jeton d'accès a expiré.
+  \item Votre répertoire de travail contient des modifications non validées.
+\end{choix}
+\begin{reponse}{A}
+Le \texttt{fetch} a réussi, mais les deux historiques ont divergé : une avance rapide est impossible et \Git\ ne choisit plus à votre place. On précise \codeinline{--rebase}, \codeinline{--no-rebase} ou \codeinline{--ff-only}, ou l'on règle \texttt{pull.rebase} / \texttt{pull.ff}.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+Pourquoi préférer \codeinline{git push --force-with-lease} à \codeinline{git push --force} après avoir réécrit un commit déjà publié sur votre branche ?
+\begin{choix}
+  \item Il est plus rapide, car il n'envoie que la différence.
+  \item Il conserve aussi les commits supprimés sur le serveur.
+  \item Il refuse d'écraser la branche distante si elle a avancé depuis votre dernier \texttt{fetch}, ce qui protège le travail publié entre-temps par un autre.
+  \item Il dispense de s'authentifier.
+\end{choix}
+\begin{reponse}{C}
+Le « bail » vérifie que la branche du serveur est encore là où vous l'avez vue pour la dernière fois ; sinon \Git\ répond \texttt{stale info}. \codeinline{--force} écrase sans aucune vérification. Aucune des deux options ne change l'authentification.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+Laquelle de ces affirmations sur l'authentification SSH est exacte ?
+\begin{choix}
+  \item On colle la clé privée (fichier \texttt{id\_ed25519}) sur \GitHub\ pour s'identifier.
+  \item On enregistre sur \GitHub\ la clé \emph{publique} (fichier \texttt{.pub}) ; la clé privée ne quitte jamais l'ordinateur et peut être protégée par une phrase secrète.
+  \item La clé publique doit rester secrète, car elle permet de reconstituer la clé privée.
+  \item Une fois la clé enregistrée, plus aucune vérification de l'empreinte du serveur n'est nécessaire.
+\end{choix}
+\begin{reponse}{B}
+La clé publique peut être communiquée sans risque ; la clé privée est le secret. La vérification de l'empreinte du serveur au premier contact reste utile : elle garantit que l'on parle au bon serveur.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+Vous devez publier du code depuis une machine en HTTPS. Quelle pratique est la plus sûre ?
+\begin{choix}
+  \item Écrire le mot de passe de votre compte dans l'URL du dépôt distant.
+  \item Créer un jeton classique sans expiration avec tous les droits, et l'enregistrer avec \codeinline{credential.helper store}.
+  \item Utiliser le même jeton pour tous vos projets, afin de n'en gérer qu'un.
+  \item Créer un jeton à granularité fine limité à ce dépôt, avec les seules permissions nécessaires et une date d'expiration, et le confier à un assistant d'identifiants.
+\end{choix}
+\begin{reponse}{D}
+Permissions minimales, portée réduite, expiration et stockage par un assistant d'identifiants : c'est la combinaison recommandée. Le mot de passe du compte n'est plus accepté pour \Git\ ; \texttt{store} écrit le jeton en clair ; un jeton unique à large portée multiplie les dégâts d'une fuite.
+\end{reponse}
+\end{qcm}
+
+\begin{qcm}
+Une branche a été supprimée sur \GitHub, mais \codeinline{git branch -r} la liste encore chez vous. Pourquoi, et que faire ?
+\begin{choix}
+  \item C'est un bogue de \GitHub\ ; il faut attendre.
+  \item La branche de suivi est une copie locale que seul un nettoyage explicite retire : \codeinline{git fetch --prune}.
+  \item Il faut supprimer le dépôt local et le cloner à nouveau.
+  \item Il faut relancer \codeinline{git push origin --delete} depuis votre machine.
+\end{choix}
+\begin{reponse}{B}
+Les branches de suivi ne disparaissent pas toutes seules : \codeinline{git fetch --prune} supprime celles dont l'original n'existe plus (ou \codeinline{fetch.prune true} pour le faire à chaque fetch). Votre branche locale reliée affiche alors \texttt{[origin/nom\string: gone]}.
+\end{reponse}
+\end{qcm}
+\end{quiz}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Synthèse}
+
+\begin{resume}
+\begin{itemize}
+  \item Un \textbf{dépôt distant} est un dépôt \Git\ ordinaire hébergé ailleurs, désigné par une URL et enregistré sous un nom (\texttt{origin} par convention). \codeinline{git remote add} ne contacte pas le serveur.
+  \item \codeinline{git clone} copie \textbf{tout l'historique}, crée \texttt{origin}, les branches de suivi et la branche locale par défaut, reliée à son amont.
+  \item Trois objets à ne pas confondre : \texttt{main} \emph{sur le serveur}, \texttt{origin/main} (\textbf{branche de suivi}, copie locale de ce que vous savez du serveur) et \texttt{main} \emph{locale}. \codeinline{git status} ne contacte pas le serveur.
+  \item \codeinline{git push} envoie les objets manquants et n'est accepté que s'il s'agit d'une \textbf{avance rapide}. Rejet : \emph{quelqu'un a publié avant vous}. \codeinline{-u} enregistre la branche amont.
+  \item \codeinline{git fetch} met à jour les branches de suivi \textbf{sans toucher à votre travail} ; \codeinline{git pull} = \texttt{fetch} + fusion (ou rebase). En cas de divergence, on choisit : \codeinline{--no-rebase}, \codeinline{--rebase} (sans danger pour des commits locaux non publiés) ou \codeinline{--ff-only}.
+  \item Après une réécriture volontaire d'un commit publié sur \emph{votre} branche : \codeinline{--force-with-lease}, jamais \codeinline{--force}, et jamais sur une branche partagée.
+  \item Les branches distantes se publient (\codeinline{push -u}), se récupèrent (\codeinline{fetch}, \codeinline{switch}), se suppriment (\codeinline{push --delete}) et se nettoient (\codeinline{fetch --prune}).
+  \item \textbf{HTTPS} : un jeton d'accès à granularité fine, à permissions minimales et à expiration, confié à un assistant d'identifiants (pas \texttt{store}). \textbf{SSH} : une paire de clés Ed25519, phrase secrète, agent, clé \emph{publique} enregistrée, empreinte du serveur vérifiée.
+  \item \textbf{Jamais de secret dans un dépôt ni dans une URL} ; secret exposé = secret révoqué ; adresse \texttt{noreply} pour les commits publics.
+\end{itemize}
+\end{resume}
+
+\textbf{Aide-mémoire des commandes du chapitre.}
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}p{8.2cm}p{6.7cm}@{}}
+\toprule
+\textbf{Commande} & \textbf{Rôle}\\
+\midrule
+\codeinline{git remote -v} & Liste les dépôts distants et leurs URL.\\
+\codeinline{git remote add nom url} & Enregistre un dépôt distant.\\
+\codeinline{git remote set-url nom url} & Change l'URL (HTTPS $\leftrightarrow$ SSH).\\
+\codeinline{git clone url [dossier]} & Copie un dépôt complet et le relie à \texttt{origin}.\\
+\codeinline{git push -u origin branche} & Publie et enregistre la branche amont.\\
+\codeinline{git push --force-with-lease} & Écrase la branche distante, à condition qu'elle n'ait pas bougé.\\
+\codeinline{git push origin --delete branche} & Supprime une branche sur le serveur.\\
+\codeinline{git fetch [--prune]} & Met à jour les branches de suivi (et retire les disparues).\\
+\codeinline{git pull [--rebase|--ff-only]} & Récupère puis intègre la branche amont.\\
+\codeinline{git branch -vv} & Branches locales, amont et écart (\texttt{ahead}/\texttt{behind}).\\
+\codeinline{git branch -r} \emph{ou} \codeinline{-a} & Branches de suivi, ou toutes les branches.\\
+\codeinline{git log main..origin/main} & Commits du serveur que \texttt{main} n'a pas.\\
+\codeinline{ssh-keygen -t ed25519 -C "courriel"} & Génère une paire de clés SSH.\\
+\codeinline{ssh-add} \emph{et} \codeinline{ssh-add -l} & Charge une clé dans l'agent ; liste les clés chargées.\\
+\codeinline{ssh -T git@github.com} & Teste l'authentification SSH auprès de \GitHub.\\
+\codeinline{git config --global credential.helper ...} & Choisit l'assistant d'identifiants.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\begin{biblio}
+  \item \textbf{Pro Git} (S. Chacon, B. Straub), édition française :
+  \href{https://git-scm.com/book/fr/v2/Les-bases-de-Git-Travailler-avec-des-d\%C3\%A9p\%C3\%B4ts-distants}{2.5 Travailler avec des dépôts distants} ;
+  \href{https://git-scm.com/book/fr/v2/Les-branches-avec-Git-Branches-de-suivi-\%C3\%A0-distance}{3.5 Branches de suivi à distance} ;
+  \href{https://git-scm.com/book/fr/v2/Git-sur-le-serveur-Protocoles}{4.1 Protocoles} ;
+  \href{https://git-scm.com/book/fr/v2/Git-sur-le-serveur-G\%C3\%A9n\%C3\%A9ration-des-cl\%C3\%A9s-publiques-SSH}{4.3 Génération des clés publiques SSH} ;
+  \href{https://git-scm.com/book/fr/v2/Utilitaires-Git-Stockage-des-identifiants}{7.14 Stockage des identifiants}.
+  \item Documentation officielle de Git :
+  \href{https://git-scm.com/docs/git-remote}{git-remote},
+  \href{https://git-scm.com/docs/git-clone}{git-clone},
+  \href{https://git-scm.com/docs/git-push}{git-push},
+  \href{https://git-scm.com/docs/git-fetch}{git-fetch},
+  \href{https://git-scm.com/docs/git-pull}{git-pull},
+  \href{https://git-scm.com/docs/git-credential-cache}{git-credential-cache},
+  \href{https://git-scm.com/docs/git-credential-store}{git-credential-store} et
+  \href{https://git-scm.com/docs/git-config}{git-config}.
+  \item \GitHub\ Docs, dépôts distants et identifiants :
+  \href{https://docs.github.com/fr/get-started/git-basics/managing-remote-repositories}{Gestion des dépôts distants} ;
+  \href{https://docs.github.com/fr/get-started/git-basics/caching-your-github-credentials-in-git}{Mise en cache de vos identifiants dans Git} ;
+  \href{https://docs.github.com/fr/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens}{Gestion des jetons d'accès personnels}.
+  \item \GitHub\ Docs, connexion par SSH :
+  \href{https://docs.github.com/fr/authentication/connecting-to-github-with-ssh}{Se connecter à \GitHub\ avec SSH} ;
+  \href{https://docs.github.com/en/authentication/connecting-to-github-with-ssh/generating-a-new-ssh-key-and-adding-it-to-the-ssh-agent}{Generating a new SSH key and adding it to the ssh-agent} (en anglais) ;
+  \href{https://docs.github.com/fr/authentication/connecting-to-github-with-ssh/adding-a-new-ssh-key-to-your-github-account}{Ajout d'une nouvelle clé SSH à votre compte} ;
+  \href{https://docs.github.com/fr/authentication/connecting-to-github-with-ssh/testing-your-ssh-connection}{Test de votre connexion SSH} ;
+  \href{https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints}{GitHub's SSH key fingerprints} (en anglais ; \textbf{référence pour vérifier l'empreinte du serveur}).
+  \item \GitHub\ Docs, adresse de courriel et signature (en anglais) :
+  \href{https://docs.github.com/en/account-and-profile/how-tos/email-preferences/setting-your-commit-email-address}{Setting your commit email address} ;
+  \href{https://docs.github.com/en/account-and-profile/how-tos/email-preferences/blocking-command-line-pushes-that-expose-your-personal-email-address}{Blocking command line pushes that expose your personal email address} ;
+  \href{https://docs.github.com/en/authentication/managing-commit-signature-verification/telling-git-about-your-signing-key}{Telling Git about your signing key}.
+\end{biblio}
+
+\finchapitre
+\end{document}

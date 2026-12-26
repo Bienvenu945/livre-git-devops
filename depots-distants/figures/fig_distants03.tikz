@@ -1,0 +1,32 @@
+\begin{tikzpicture}[font=\small]
+% --- Panneau 1 : divergence
+\node[titrepanneau] at (1.6,3.3) {1. Divergence};
+\node[commit] (B1) at (0,1.6) {B};
+\node[commit, draw=gray] (R1) at (1.7,2.4) {R};
+\node[commit, draw=vertgit, fill=vertgit!15] (A1) at (1.7,0.8) {A};
+\draw[lien] (R1) -- (B1);
+\draw[lien] (A1) -- (B1);
+\node[font=\scriptsize, anchor=west, text=gray] at (2.2,2.4) {\texttt{origin/main}};
+\node[font=\scriptsize, anchor=west, text=vertgit] at (2.2,0.8) {\texttt{main}};
+% --- Panneau 2 : merge
+\node[titrepanneau] at (8.1,3.3) {2. \texttt{git pull} (fusion)};
+\node[commit] (B2) at (5.8,1.6) {B};
+\node[commit, draw=gray] (R2) at (7.5,2.4) {R};
+\node[commit, draw=vertgit, fill=vertgit!15] (A2) at (7.5,0.8) {A};
+\node[commit, draw=bleumoyen, fill=bleumoyen!12] (M2) at (9.2,1.6) {M};
+\draw[lien] (R2) -- (B2);
+\draw[lien] (A2) -- (B2);
+\draw[lien] (M2) -- (R2);
+\draw[lien] (M2) -- (A2);
+\node[font=\scriptsize, anchor=west, text=bleumoyen] at (9.7,1.6) {\texttt{main}};
+% --- Panneau 3 : rebase
+\node[titrepanneau] at (14.6,3.3) {3. \texttt{git pull -{}-rebase}};
+\node[commit] (B3) at (12.3,1.6) {B};
+\node[commit, draw=gray] (R3) at (14.0,1.6) {R};
+\node[commit, draw=vertgit, fill=vertgit!15] (A3) at (15.7,1.6) {A'};
+\draw[lien] (R3) -- (B3);
+\draw[lien] (A3) -- (R3);
+\node[font=\scriptsize, anchor=west, text=vertgit] at (16.2,1.6) {\texttt{main}};
+\node[font=\scriptsize\itshape, text=gray, align=center] at (14.0,0.5) {A est rejoué en A' (nouvelle empreinte)};
+\node[font=\scriptsize\itshape, text=gray, align=center] at (8.1,0.2) {M a deux parents (A et R)};
+\end{tikzpicture}

@@ -1,0 +1,11 @@
+[user]
+	name = Alice Martin
+	email = alice.martin@example.com
+[init]
+	defaultBranch = main
+[core]
+	editor = nano
+[credential]
+	helper = cache --timeout=3600
+[pull]
+	ff = only

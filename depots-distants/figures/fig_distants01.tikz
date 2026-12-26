@@ -1,0 +1,13 @@
+\begin{tikzpicture}[font=\small]
+\node[zonevert, minimum width=5.2cm, minimum height=2.2cm] (G) at (0,3.6) {\textbf{Dépôt distant « origin »}\\[-1pt]{\footnotesize hébergé par GitHub}\\[-2pt]{\scriptsize branche \texttt{main}}};
+\node[zone, minimum width=4.6cm, minimum height=2.6cm] (A) at (-5.6,0) {\textbf{Ordinateur d'Alice}\\[-1pt]{\footnotesize dépôt local complet}\\[-2pt]{\scriptsize \texttt{main}, \texttt{origin/main}}};
+\node[zone, minimum width=4.6cm, minimum height=2.6cm] (B) at (5.6,0) {\textbf{Ordinateur de Bob}\\[-1pt]{\footnotesize dépôt local complet}\\[-2pt]{\scriptsize \texttt{main}, \texttt{origin/main}}};
+% Alice <-> origin
+\draw[lienvert] (-6.2,1.3) to[bend left=18] node[commande, left=1mm] {git push} (-2.9,3.3);
+\draw[lien] (-2.5,2.9) to[bend left=18] node[commande, below right=0mm] {git fetch} (-4.6,1.3);
+% Bob <-> origin
+\draw[lienvert] (6.2,1.3) to[bend right=18] node[commande, right=1mm] {git push} (2.9,3.3);
+\draw[lien] (2.5,2.9) to[bend right=18] node[commande, below left=0mm] {git fetch} (4.6,1.3);
+% pas de lien direct entre postes
+\node[font=\scriptsize\itshape, text=gray, align=center] at (0,0.1) {chaque poste possède\\l'historique complet ;\\les postes ne se parlent\\qu'à travers \texttt{origin} (par convention)};
+\end{tikzpicture}

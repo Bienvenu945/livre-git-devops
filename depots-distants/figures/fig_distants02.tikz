@@ -1,0 +1,14 @@
+\begin{tikzpicture}[font=\small]
+\node[zonevert, minimum width=3.6cm, minimum height=1.6cm] (D) at (0,0) {\textbf{main}\\[-1pt]{\footnotesize sur le serveur}};
+\node[zonebleue, minimum width=3.6cm, minimum height=1.6cm] (T) at (6.2,0) {\textbf{origin/main}\\[-1pt]{\footnotesize branche de suivi}};
+\node[zone, minimum width=3.6cm, minimum height=1.6cm] (L) at (12.4,0) {\textbf{main}\\[-1pt]{\footnotesize branche locale}};
+\begin{scope}[on background layer]
+\node[draw=bleunuit, dashed, rounded corners=4pt, fill=grisclair!30, inner sep=7pt, fit=(T)(L), label={[titrepanneau, anchor=south]above:Votre dépôt local}] (LOC) {};
+\end{scope}
+\node[titrepanneau, above=7mm of D] {Dépôt distant};
+\draw[lien] (D.east) -- node[commande, above] {git fetch} (T.west);
+\draw[lien] (T.east) -- node[commande, above] {git merge} (L.west);
+\draw[lienvert] (L.south) -- ++(0,-1.9) -| (D.south);
+\node[commande] at (6.2,-2.7) {git push};
+\node[font=\footnotesize, text=bleunuit, align=center] at (9.3,-3.6) {\texttt{git pull} = \texttt{git fetch} puis \texttt{git merge} (ou \texttt{git rebase})};
+\end{tikzpicture}
