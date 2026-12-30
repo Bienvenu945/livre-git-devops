@@ -25,49 +25,52 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install LaTeX toolchain
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            latexmk \
-            texlive-latex-base \
-            texlive-latex-recommended \
-            texlive-latex-extra \
-            texlive-fonts-recommended \
-            texlive-fonts-extra \
-            texlive-lang-french \
-            texlive-pictures \
-            texlive-science
-
+      # Plus d'installation de TeX Live ici : l'action ci-dessous lance un
+      # conteneur Docker qui contient déjà TeX Live complet (latexmk, babel-french,
+      # mathdesign, standalone, tikz, etc.).
+      #
+      # La version de TeX Live est FIGÉE par `texlive_version`. Elle ne change que
+      # si vous modifiez cette ligne : c'est ce qui évite une "vieille version
+      # cassée" ou une mise à jour surprise. Pour la changer, modifiez le nombre
+      # (2020 à 2026 sont acceptés par l'action) aux DEUX endroits.
       - name: Compile complete book
-        run: |
-          latexmk -pdf \
-            -interaction=nonstopmode \
-            -halt-on-error \
-            -file-line-error \
-            livre-git.tex
+        uses: xu-cheng/latex-action@v4
+        with:
+          root_file: livre-git.tex
+          texlive_version: 2023
+          args: -pdf -interaction=nonstopmode -halt-on-error -file-line-error
 
-      - name: Compile each standalone chapter
+      # Même recherche qu'avant : tous les fichiers ch_*.tex du dépôt.
+      - name: List standalone chapters
+        id: chapters
         shell: bash
         run: |
           set -euo pipefail
           mapfile -t chapters < <(find . -type f -name 'ch_*.tex' \
-            -not -path './.git/*' | sort)
+            -not -path './.git/*' | sed 's|^\./||' | sort)
 
           if [ ${#chapters[@]} -eq 0 ]; then
             echo "No standalone chapter files (ch_*.tex) found."
             exit 1
           fi
 
-          for chapter in "${chapters[@]}"; do
-            echo "::group::Compiling ${chapter}"
-            latexmk -pdf -cd \
-              -interaction=nonstopmode \
-              -halt-on-error \
-              -file-line-error \
-              "$chapter"
-            echo "::endgroup::"
-          done
+          printf 'Found %s standalone chapters:\n' "${#chapters[@]}"
+          printf '  %s\n' "${chapters[@]}"
+
+          {
+            echo 'files<<CHAPTERS_EOF'
+            printf '%s\n' "${chapters[@]}"
+            echo 'CHAPTERS_EOF'
+          } >> "$GITHUB_OUTPUT"
+
+      # work_in_root_file_dir: true  <=>  l'option "-cd" de latexmk utilisée avant.
+      - name: Compile each standalone chapter
+        uses: xu-cheng/latex-action@v4
+        with:
+          root_file: ${{ steps.chapters.outputs.files }}
+          work_in_root_file_dir: true
+          texlive_version: 2023
+          args: -pdf -interaction=nonstopmode -halt-on-error -file-line-error
 
       - name: Verify generated PDFs
         shell: bash
